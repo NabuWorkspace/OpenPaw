@@ -1,6 +1,6 @@
 {
   "name": "@openpaw-ai/linux-arm64",
-  "version": "1.3.6",
+  "version": "1.3.7",
   "description": "OpenPaw binary for Linux ARM64",
   "os": ["linux"],
   "cpu": ["arm64"],

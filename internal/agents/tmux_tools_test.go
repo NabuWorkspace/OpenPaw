@@ -251,3 +251,87 @@ func TestTmuxPromptSection_NamesToolAndReason(t *testing.T) {
 		}
 	}
 }
+
+// The directory a dispatched command works in is usually named by a leading
+// `cd` in the command itself, not by the run's own working directory. Reading
+// only the latter is what made `worktree: true` fail with "not inside a git
+// repository" on a command that named its repo perfectly clearly.
+func TestLeadingCD(t *testing.T) {
+	cases := []struct {
+		command  string
+		wantDir  string
+		wantRest string
+	}{
+		{
+			`cd /Users/w/Work/pace && claude -p "fix the header"`,
+			"/Users/w/Work/pace",
+			`claude -p "fix the header"`,
+		},
+		{
+			`cd "/Users/w/My Projects/site" && npm run build`,
+			"/Users/w/My Projects/site",
+			"npm run build",
+		},
+		{
+			`cd '/Users/w/site' ; go test ./...`,
+			"/Users/w/site",
+			"go test ./...",
+		},
+		{
+			"  cd /srv/app && make deploy",
+			"/srv/app",
+			"make deploy",
+		},
+		// A relative cd resolves against a directory this code cannot know, so
+		// guessing would be worse than reading nothing.
+		{"cd ../sibling && npm test", "", "cd ../sibling && npm test"},
+		{"cd repo && npm test", "", "cd repo && npm test"},
+		// Not a leading cd: what the command does internally is its own business.
+		{"npm run build && cd /elsewhere", "", "npm run build && cd /elsewhere"},
+		{"go test ./...", "", "go test ./..."},
+	}
+
+	for _, c := range cases {
+		dir, rest := leadingCD(c.command)
+		if dir != c.wantDir {
+			t.Errorf("leadingCD(%q) dir = %q, want %q", c.command, dir, c.wantDir)
+		}
+		if rest != c.wantRest {
+			t.Errorf("leadingCD(%q) rest = %q, want %q", c.command, rest, c.wantRest)
+		}
+	}
+}
+
+// Isolating a command that starts with `cd /the/shared/repo` has to drop that
+// prefix. Left in place, the session starts in its fresh worktree and then
+// immediately walks back into the checkout the worktree exists to stay out of
+// — isolation that reports success and provides nothing.
+func TestLeadingCD_RemovingThePrefixKeepsTheWorktree(t *testing.T) {
+	dir, rest := leadingCD(`cd /repo && claude -p "go"`)
+
+	if dir != "/repo" {
+		t.Fatalf("dir = %q, want /repo", dir)
+	}
+	if strings.Contains(rest, "cd ") {
+		t.Errorf("the cd survived into the command that runs, so it would leave the worktree: %q", rest)
+	}
+}
+
+// cwd has to be declared, or a model has no way to say where the work is.
+func TestTmuxRunDef_HasCwd(t *testing.T) {
+	var schema struct {
+		Properties map[string]struct {
+			Description string `json:"description"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(findToolDef(t, "tmux_run").Function.Parameters, &schema); err != nil {
+		t.Fatalf("parameters are not valid JSON: %v", err)
+	}
+	cwd, ok := schema.Properties["cwd"]
+	if !ok {
+		t.Fatal("tmux_run has no cwd parameter, so the repository can only be named inside the command")
+	}
+	if !strings.Contains(cwd.Description, "worktree") {
+		t.Errorf("cwd description does not tie it to isolation:\n%s", cwd.Description)
+	}
+}

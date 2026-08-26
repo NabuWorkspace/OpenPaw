@@ -24,7 +24,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Activity, ArrowLeftToLine, ArrowRightToLine, ChevronDown } from 'lucide-react';
 import { ActiveAutomationIndicator } from './ActiveAutomationIndicator';
-import { ActiveTerminalsIndicator } from './ActiveTerminalsIndicator';
 import { ActiveChatsIndicator } from './ActiveChatsIndicator';
 import { DockContext, type DockKey } from '../contexts/activityDock';
 import { useViewToggles } from '../contexts/viewToggles';
@@ -74,7 +73,7 @@ export function ActivityDock() {
     setCounts((prev) => (prev[key] === count ? prev : { ...prev, [key]: count }));
   }, []);
 
-  const total = counts.automation + counts.terminals + counts.chats;
+  const total = counts.automation + counts.chats;
   // Nothing running means nothing to expand, whatever the toggle last said.
   const expanded = open && total > 0;
 
@@ -93,7 +92,6 @@ export function ActivityDock() {
       >
         <div className={`flex-col gap-2 ${side === 'right' ? 'items-end' : 'items-start'} ${expanded ? 'flex' : 'hidden'}`}>
           <ActiveAutomationIndicator />
-          <ActiveTerminalsIndicator />
           <ActiveChatsIndicator />
         </div>
 

@@ -74,23 +74,10 @@ func New(db *database.DB, toolsDir, toolDataDir string, broadcast BroadcastFunc,
 }
 
 func (m *Manager) Start() {
-	rows, err := m.db.Query(
-		"SELECT id FROM tools WHERE enabled = 1 AND deleted_at IS NULL",
-	)
+	ids, err := m.startupToolIDs()
 	if err != nil {
 		logger.Error("Failed to query tools for startup: %v", err)
 		return
-	}
-	defer rows.Close()
-
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			logger.Warn("scan tool id row: %v", err)
-			continue
-		}
-		ids = append(ids, id)
 	}
 
 	for _, id := range ids {
@@ -106,6 +93,35 @@ func (m *Manager) Start() {
 			logger.Error("Failed to start tool %s on startup: %v", id, err)
 		}
 	}
+}
+
+func (m *Manager) startupToolIDs() ([]string, error) {
+	rows, err := m.db.Query(
+		`SELECT t.id
+		 FROM tools t
+		 WHERE t.deleted_at IS NULL
+		   AND (t.enabled = 1
+		        OR t.owner_agent_slug != ''
+		        OR EXISTS (SELECT 1 FROM agent_tool_access ata WHERE ata.tool_id = t.id))
+		 ORDER BY t.created_at, t.id`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 func (m *Manager) Shutdown() {

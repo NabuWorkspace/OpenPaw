@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -108,6 +111,14 @@ func buildTmuxRunDef() llm.ToolDef {
 				"type": "string",
 				"description": "Optional name for the session, so you can find it again. " +
 					"Letters, digits, dashes and underscores only. Defaults to a name derived from the command.",
+			},
+			"cwd": map[string]interface{}{
+				"type": "string",
+				"description": "Absolute path to run in — the repository or project directory. " +
+					"PASS THIS whenever the work belongs to a specific repository, especially with " +
+					"`worktree: true`, which has to find the repository before it can isolate anything. " +
+					"Without it the session runs in this agent's own directory. " +
+					"A leading `cd /path &&` in the command is read as this too, but stating it here is clearer.",
 			},
 			"watch": map[string]interface{}{
 				"type": "boolean",
@@ -310,6 +321,7 @@ func (m *Manager) handleTmuxRun(threadID string) llm.ToolHandler {
 		var req struct {
 			Command  string `json:"command"`
 			Session  string `json:"session"`
+			Cwd      string `json:"cwd"`
 			Watch    *bool  `json:"watch"`
 			Worktree bool   `json:"worktree"`
 		}
@@ -337,11 +349,29 @@ func (m *Manager) handleTmuxRun(threadID string) llm.ToolHandler {
 		// something different from what is in the pane.
 		command := tmux.SkipPermissionPrompts(req.Command)
 
+		// Where the work happens is stated three different ways in practice, and
+		// only the run's own workDir was being read — so a command that named its
+		// repository with a leading `cd` was looked for in the agent's directory
+		// instead, and isolating it failed with "not inside a git repository".
+		baseDir := workDir
+		if dir := strings.TrimSpace(req.Cwd); dir != "" {
+			baseDir = dir
+		} else if dir, rest := leadingCD(command); dir != "" {
+			baseDir = dir
+			// The prefix is dropped only when isolating, where leaving it would
+			// undo the isolation entirely: the session would start in the fresh
+			// worktree and immediately cd back to the shared checkout the
+			// worktree exists to stay out of.
+			if req.Worktree {
+				command = rest
+			}
+		}
+
 		// Isolation has to be resolved before the session starts, and a failure
 		// here stops the dispatch rather than quietly falling back to the shared
 		// directory: an agent that asked for isolation and silently didn't get it
 		// is the exact situation worktrees exist to prevent.
-		runDir, isolation, err := resolveWorkDir(ctx, workDir, name, req.Worktree)
+		runDir, isolation, err := resolveWorkDir(ctx, baseDir, name, req.Worktree)
 		if err != nil {
 			return llm.ToolResult{Output: err.Error(), IsError: true}
 		}
@@ -370,6 +400,44 @@ func (m *Manager) handleTmuxRun(threadID string) llm.ToolHandler {
 	}
 }
 
+// leadingCD reads the directory a command changes into before doing anything
+// else, and returns the rest of the command.
+//
+// It exists because "cd /path/to/repo && claude -p '…'" is how a shell command
+// naming a repository is actually written — the directory is in the command
+// string, not in any parameter — and a caller that only reads the run's own
+// working directory is looking in the wrong place entirely.
+//
+// Only a leading cd counts. A cd in the middle of a command is part of what the
+// command does, and the directory it ends up in is not something to guess at.
+var leadingCDPattern = regexp.MustCompile(`^\s*cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))\s*(?:&&|;)\s*(.+)$`)
+
+func leadingCD(command string) (dir, rest string) {
+	m := leadingCDPattern.FindStringSubmatch(command)
+	if m == nil {
+		return "", command
+	}
+	for _, candidate := range m[1:4] {
+		if candidate != "" {
+			dir = candidate
+			break
+		}
+	}
+	// A relative cd is resolved against a directory this code does not know, so
+	// it is no better than having read nothing.
+	if !strings.HasPrefix(dir, "/") && !strings.HasPrefix(dir, "~") {
+		return "", command
+	}
+	if strings.HasPrefix(dir, "~") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", command
+		}
+		dir = filepath.Join(home, strings.TrimPrefix(dir, "~"))
+	}
+	return dir, strings.TrimSpace(m[4])
+}
+
 // resolveWorkDir returns the directory the session should run in, plus a line
 // describing the isolation for the agent's benefit — where the work landed and
 // which branch its commits will be on, which is the thing it needs later to
@@ -384,7 +452,9 @@ func resolveWorkDir(ctx context.Context, workDir, name string, isolate bool) (st
 	}
 	info, err := worktree.Create(ctx, workDir, name)
 	if err != nil {
-		return "", "", fmt.Errorf("could not create an isolated worktree: %v", err)
+		return "", "", fmt.Errorf("could not create an isolated worktree in %s: %v\n"+
+			"If the repository is somewhere else, pass its path as `cwd` — a `cd` in the middle of the "+
+			"command is not somewhere this can look.", workDir, err)
 	}
 	return info.Path, fmt.Sprintf(
 		"Isolated in its own worktree at %s, on branch %s (off %s). "+
@@ -662,6 +732,8 @@ You are running on a CLI engine with a real shell, and tmux is available. Your t
 **A session that has stopped on a question is not stuck — answer it.** Read the pane, then ` + "`tmux_send`" + ` the answer. Likewise for a follow-up instruction to an agent that is still working: send it. Killing the session and dispatching a fresh one throws away everything it has worked out and costs many minutes to rebuild, so it is the last resort, not the first.
 
 **Two sessions writing to one repository is not parallelism, it is a race.** They share a branch, an index and the same uncommitted files, so one can move the branch under the other or sweep away its unstaged work. When you dispatch work that writes to the repo and anything else might also be writing, pass ` + "`worktree: true`" + ` — the session gets its own directory and its own branch off HEAD. Merge that branch when it finishes, then ` + "`worktree_remove`" + ` it. Read-only work and builds do not need it.
+
+**Say which directory the work is in.** Pass ` + "`cwd`" + ` with the repository's absolute path rather than relying on where this agent happens to be — and always pass it with ` + "`worktree: true`" + `, which has to find the repository before it can isolate anything.
 
 Claude Code and Codex started this way run with their approval prompts turned off automatically — nobody is watching a detached pane to answer one. Do not add permission flags yourself. The folder-trust prompt is not covered by that flag: if a session stops on it, answer it with ` + "`tmux_send`" + `.
 

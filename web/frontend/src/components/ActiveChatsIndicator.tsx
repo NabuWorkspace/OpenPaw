@@ -7,43 +7,21 @@
  * hides itself when nothing is active. Mounted once in Layout.
  */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Loader2, Square } from 'lucide-react';
 import { api } from '../lib/api';
 import { jumpToWorkspace } from '../lib/jumpToWorkspace';
 import { useDockCount } from '../contexts/activityDock';
-
-interface ActiveChat {
-  thread_id: string;
-  title: string;
-  workspace_id?: string;
-  agent_slug?: string;
-  streaming: boolean;
-}
+import { useActiveChats } from '../hooks/useActiveChats';
 
 export function ActiveChatsIndicator() {
-  const [chats, setChats] = useState<ActiveChat[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      try {
-        const data = await api.get<ActiveChat[]>('/chat/active');
-        if (!cancelled) setChats(Array.isArray(data) ? data : []);
-      } catch {
-        if (!cancelled) setChats([]);
-      }
-      // Poll faster while chats are active, slower when idle.
-      if (!cancelled) timer = setTimeout(poll, chats.length > 0 ? 2000 : 4000);
-    };
-    poll();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Shared with the sidebar's spinner, so the two cannot disagree about what
+  // is still running — and so only one poll goes out for both.
+  const active = useActiveChats();
+  // Stopping a chat hides its row immediately rather than waiting for the next
+  // poll to confirm what the user just asked for.
+  const [stopped, setStopped] = useState<string[]>([]);
+  const chats = active.filter(c => !stopped.includes(c.thread_id));
 
   useDockCount('chats', chats.length);
 
@@ -75,7 +53,7 @@ export function ActiveChatsIndicator() {
               <button
                 onClick={() => {
                   api.post(`/chat/threads/${c.thread_id}/stop`).catch(() => {});
-                  setChats((prev) => prev.filter((x) => x.thread_id !== c.thread_id));
+                  setStopped((prev) => [...prev, c.thread_id]);
                 }}
                 className="p-1 rounded flex-shrink-0 text-text-3 hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer"
                 title="Stop this chat"

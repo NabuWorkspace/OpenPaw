@@ -452,6 +452,9 @@ func (s *Server) setupRoutes(toolMgr *toolmgr.Manager, toolsDir string, dataDir 
 
 			// Chat canvas — serves local files into the preview iframe.
 			r.Get("/canvas/fs/*", canvasHandler.ServeFile)
+			// Whether a remote page will let itself be framed at all. Asked from
+			// here because the browser cannot see a blocked frame's headers.
+			r.Get("/canvas/probe", canvasHandler.Probe)
 
 			// Context
 			r.Route("/context", func(r chi.Router) {

@@ -29,9 +29,10 @@ import {
   Loader2,
   FolderOpen,
   AlertTriangle,
+  ShieldAlert,
 } from 'lucide-react';
 import { openExternal } from '../../lib/openExternal';
-import { contextApi } from '../../lib/api';
+import { api, contextApi } from '../../lib/api';
 import { markdownLinkComponents } from '../MarkdownLink';
 import { useToast } from '../Toast';
 
@@ -322,6 +323,42 @@ function DocumentCanvas({
   );
 }
 
+interface ProbeResult {
+  embeddable: boolean;
+  reachable: boolean;
+  detail?: string;
+  status?: number;
+}
+
+/**
+ * Whether a page will let itself be framed.
+ *
+ * Only remote pages are asked about. Local files come from this origin with
+ * headers we set ourselves, and a blank one of those is a broken build rather
+ * than a refusal — a very different thing to tell someone.
+ */
+function useEmbeddable(url: string, reloadKey: number): ProbeResult | null {
+  // Stored with the URL it describes, so a result arriving after the canvas has
+  // moved on is ignored rather than explaining the wrong page.
+  const [result, setResult] = useState<{ url: string; probe: ProbeResult } | null>(null);
+
+  useEffect(() => {
+    if (!/^https?:\/\//i.test(url)) return;
+
+    let cancelled = false;
+    api
+      .get<ProbeResult>(`/canvas/probe?url=${encodeURIComponent(url)}`)
+      .then(probe => { if (!cancelled) setResult({ url, probe }); })
+      // A probe that fails tells us nothing, and guessing "blocked" would hide
+      // a page that loads perfectly well. The frame gets its chance either way.
+      .catch(() => { if (!cancelled) setResult(null); });
+
+    return () => { cancelled = true; };
+  }, [url, reloadKey]);
+
+  return result && result.url === url ? result.probe : null;
+}
+
 function PreviewCanvas({ url, title, onUrlChange, onClose }: { url: string; title?: string; onUrlChange: (url: string) => void; onClose: () => void }) {
   const [draft, setDraft] = useState(() => displayUrl(url));
   const [narrow, setNarrow] = useState(false);
@@ -352,6 +389,8 @@ function PreviewCanvas({ url, title, onUrlChange, onClose }: { url: string; titl
   };
 
   const isLocalFile = url.startsWith(FS_PREFIX);
+  const probe = useEmbeddable(url, reloadKey);
+  const blocked = probe !== null && !probe.embeddable;
 
   return (
     <div className="flex flex-col h-full min-w-0 bg-surface-0">
@@ -422,7 +461,32 @@ function PreviewCanvas({ url, title, onUrlChange, onClose }: { url: string; titl
       )}
 
       <div className="flex-1 min-h-0 bg-white/[0.02] flex justify-center">
-        {url ? (
+        {url && blocked ? (
+          // Rendering the frame anyway would show a white rectangle, which is
+          // indistinguishable from a page that is still loading or a build that
+          // came out empty. Say which it is, and offer the one thing that works.
+          <div className="flex flex-col items-center justify-center gap-4 px-10 py-8 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-surface-2">
+              <ShieldAlert className="h-6 w-6 text-amber-300" aria-hidden="true" />
+            </div>
+            <p className="text-lg font-semibold text-text-1">
+              {probe?.reachable === false ? 'Nothing answered' : 'This site cannot be embedded'}
+            </p>
+            <p className="max-w-sm text-sm leading-relaxed text-text-2">
+              {probe?.detail || 'The page refused to load inside another page.'}
+            </p>
+            {probe?.reachable !== false && (
+              <button
+                type="button"
+                onClick={() => openExternal(url)}
+                className="inline-flex items-center gap-2 rounded-lg bg-accent-primary px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+              >
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                Open in your browser
+              </button>
+            )}
+          </div>
+        ) : url ? (
           <iframe
             key={`${url}-${reloadKey}`}
             src={url}

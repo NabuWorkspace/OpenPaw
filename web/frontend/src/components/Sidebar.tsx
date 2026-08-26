@@ -4,7 +4,6 @@ import {
   MessageSquare,
   Inbox as InboxIcon,
   Wrench,
-  TerminalSquare,
   Bot,
   Sparkles,
   KeyRound,
@@ -28,6 +27,7 @@ import {
   Trash2,
   Brain,
   BookOpen,
+  Loader2,
 } from "lucide-react";
 import { api, type Dashboard, type WSMessage } from "../lib/api";
 import { workspaces, notificationsApi } from "../lib/api-helpers";
@@ -36,6 +36,7 @@ import type { Workspace } from "../lib/types";
 import { startWindowDrag } from "../lib/tauri";
 import { Button } from "./Button";
 import { useOpenRouterBalance } from "../hooks/useOpenRouterBalance";
+import { useActiveChats } from "../hooks/useActiveChats";
 import { providerName } from "../lib/provider";
 import { useHotkeys } from "../contexts/hotkeys";
 import { navigationHotkeyLabel } from "../lib/app-navigation";
@@ -735,6 +736,7 @@ interface SidebarProps {
 export function Sidebar({ collapsed }: SidebarProps) {
   const balance = useOpenRouterBalance();
   const unread = useUnreadCount();
+  const workingChats = useActiveChats().length;
   const [version, setVersion] = useState("");
   useEffect(() => {
     api.get<{ version: string }>("/system/info").then((d) => setVersion(d.version || "")).catch(() => {});
@@ -760,30 +762,6 @@ export function Sidebar({ collapsed }: SidebarProps) {
         />
       </div>
       <WorkspaceSwitcher collapsed={collapsed} />
-      <div className="px-2 pt-1 pb-0.5">
-        <NavLink
-          to="/terminal"
-          className={({ isActive }) =>
-            `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-              isActive
-                ? "bg-accent-muted text-accent-text"
-                : "text-text-2 hover:bg-surface-2 hover:text-text-1"
-            } ${collapsed ? "justify-center" : ""}`
-          }
-          title={collapsed ? "Terminal — global across workspaces" : "Global terminal"}
-        >
-          <TerminalSquare className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
-          {!collapsed && (
-            <>
-              <span>Terminal</span>
-              <span className="rounded bg-surface-3/70 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-text-3">
-                Global
-              </span>
-              <HotkeyBadge itemId="terminal" />
-            </>
-          )}
-        </NavLink>
-      </div>
       <nav data-tauri-drag-region className="op-sidebar-nav flex-1 px-2 pb-3 overflow-y-auto">
         <DashboardsNav collapsed={collapsed} />
         {navGroups.map((group, gi) => (
@@ -814,6 +792,11 @@ export function Sidebar({ collapsed }: SidebarProps) {
                     {item.to === "/inbox" && unread > 0 && collapsed && (
                       <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-accent-primary" aria-hidden="true" />
                     )}
+                    {/* Collapsed there is no room beside the label, so the
+                        spinner sits on the icon where the unread dot does. */}
+                    {item.to === "/chat" && workingChats > 0 && collapsed && (
+                      <Loader2 className="absolute -top-1.5 -right-1.5 w-3 h-3 text-accent-primary animate-spin" aria-hidden="true" />
+                    )}
                   </span>
                   {!collapsed && (
                     <span className={item.featured ? "font-semibold" : ""}>
@@ -823,6 +806,23 @@ export function Sidebar({ collapsed }: SidebarProps) {
                   {item.to === "/inbox" && unread > 0 && !collapsed && (
                     <span className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-accent-primary text-white text-[10px] font-bold flex items-center justify-center leading-none">
                       {unread > 99 ? "99+" : unread}
+                    </span>
+                  )}
+                  {/* A chat keeps working after you navigate away from it, and
+                      until now nothing on this screen said so — the only clue
+                      was the dock, which the user can collapse. */}
+                  {item.to === "/chat" && workingChats > 0 && !collapsed && (
+                    <span
+                      className="ml-auto flex flex-shrink-0 items-center gap-1 text-accent-primary"
+                      title={`${workingChats} chat${workingChats > 1 ? "s" : ""} still working`}
+                    >
+                      {workingChats > 1 && (
+                        <span className="text-[10px] font-semibold leading-none tabular-nums">{workingChats}</span>
+                      )}
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      <span className="sr-only">
+                        {workingChats} chat{workingChats > 1 ? "s" : ""} still working
+                      </span>
                     </span>
                   )}
                   {!collapsed && (

@@ -85,6 +85,16 @@ Optionally, run `just awesome` before shipping to execute the full quality gate 
 | `OPENPAW_NO_OPEN` | unset | Set to `1` to prevent auto-opening browser on startup |
 | `OPENROUTER_API_KEY` | — | OpenRouter API key for AI agents (can also be set in Settings) |
 
+## What's New in 1.3.7
+
+OpenPaw 1.3.7 makes ongoing work easier to find and removes two startup dead ends:
+
+- **Attached services start with OpenPaw** — Services owned by or granted to an agent now start on launch even when their general library toggle is off, so an attached service is ready without a manual restart.
+- **Terminal UI hidden** — Terminal entry points are hidden from navigation and running-activity UI while the underlying implementation remains available for later use.
+- **Repository-aware dispatch** — Detached coding sessions accept an explicit working directory and recognize a leading `cd`, so isolated worktrees are created from the repository the task actually names.
+- **Visible background chats** — The sidebar and activity dock share one live source for chats that are still working, with a clear spinner even after you navigate away.
+- **Useful canvas failures** — Remote previews now explain when a site refuses embedding or a local server is unreachable instead of showing an unexplained blank frame.
+
 ## What's New in 1.3.6
 
 OpenPaw 1.3.6 is about the work agents start but could not follow through on — sessions they dispatched and then lost track of, prompts they could see but not answer, and pages they built but never looked at:

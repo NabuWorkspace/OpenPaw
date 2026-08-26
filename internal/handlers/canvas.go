@@ -1,12 +1,15 @@
 package handlers
 
 import (
+	"context"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // CanvasHandler serves local files to the chat preview canvas.
@@ -35,6 +38,116 @@ func CanvasURLForPath(abs string) string {
 		parts[i] = (&url.URL{Path: p}).EscapedPath()
 	}
 	return CanvasFSPrefix + strings.Join(parts, "/")
+}
+
+// Probe reports whether a URL can actually be displayed in the canvas.
+//
+// The canvas is an iframe, and a large share of the web refuses to be framed:
+// X-Frame-Options or a CSP frame-ancestors rule makes the browser drop the
+// document and paint nothing. Google, GitHub and X all do it. There is no
+// client-side way to detect that — a blocked frame fires `load`, not `error`,
+// and its contents are cross-origin — so the canvas showed a white rectangle
+// with no way to tell a refusal from a slow page or a broken build.
+//
+// Asking from the server sidesteps all of it: the headers are right there in
+// the response, and the answer becomes an explanation the user can act on.
+func (h *CanvasHandler) Probe(w http.ResponseWriter, r *http.Request) {
+	raw := strings.TrimSpace(r.URL.Query().Get("url"))
+	if raw == "" {
+		writeError(w, http.StatusBadRequest, "url is required")
+		return
+	}
+	target, err := url.Parse(raw)
+	if err != nil || (target.Scheme != "http" && target.Scheme != "https") {
+		writeError(w, http.StatusBadRequest, "only http and https URLs can be probed")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "could not build the request")
+		return
+	}
+	// Sites vary what they serve — and whether they set framing headers at all —
+	// by user agent, so this has to look like the browser that will load it.
+	// The fallback matters: Go omits the header entirely when it is set to an
+	// empty string, and a request with no User-Agent at all is refused outright
+	// by a good number of CDNs, which would read here as "unreachable".
+	agent := strings.TrimSpace(r.Header.Get("User-Agent"))
+	if agent == "" {
+		agent = "Mozilla/5.0 (compatible; OpenPaw/1.0; +https://openpaw.app)"
+	}
+	req.Header.Set("User-Agent", agent)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"url":        raw,
+			"reachable":  false,
+			"embeddable": false,
+			"reason":     "unreachable",
+			"detail":     "Nothing answered at that address. If it is a local server, check that it is running.",
+		})
+		return
+	}
+	defer resp.Body.Close()
+	// The body is not wanted, only the headers — but it has to be drained for
+	// the connection to be reused rather than dropped.
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+
+	blocked, detail := framingRefusal(resp.Header, target.Host)
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"url":        raw,
+		"final_url":  resp.Request.URL.String(),
+		"status":     resp.StatusCode,
+		"reachable":  true,
+		"embeddable": !blocked,
+		"reason":     map[bool]string{true: "refused", false: "ok"}[blocked],
+		"detail":     detail,
+		"host":       target.Host,
+	})
+}
+
+// framingRefusal reads the two headers a site uses to refuse being framed and
+// explains the refusal in the terms a person would need to act on it.
+//
+// Deliberately pessimistic about frame-ancestors: any value other than a plain
+// wildcard is treated as a refusal. OpenPaw's own origin is a localhost port
+// that no public site will ever have allow-listed, so "it names some other
+// origin" and "it refuses us" are the same thing in practice — and being wrong
+// in this direction shows an explanation next to a page that would have loaded,
+// rather than a white rectangle next to one that never could.
+func framingRefusal(headers http.Header, host string) (bool, string) {
+	if xfo := strings.ToLower(strings.TrimSpace(headers.Get("X-Frame-Options"))); xfo != "" {
+		switch {
+		case strings.HasPrefix(xfo, "deny"):
+			return true, host + " does not allow itself to be embedded in another page (X-Frame-Options: deny)."
+		case strings.HasPrefix(xfo, "sameorigin"), strings.HasPrefix(xfo, "allow-from"):
+			return true, host + " only allows itself to be embedded by its own pages (X-Frame-Options: " + xfo + ")."
+		}
+	}
+
+	for _, csp := range headers.Values("Content-Security-Policy") {
+		for _, directive := range strings.Split(csp, ";") {
+			directive = strings.TrimSpace(directive)
+			if !strings.HasPrefix(strings.ToLower(directive), "frame-ancestors") {
+				continue
+			}
+			value := strings.TrimSpace(directive[len("frame-ancestors"):])
+			if value == "*" {
+				continue
+			}
+			if strings.Contains(strings.ToLower(value), "'none'") {
+				return true, host + " does not allow itself to be embedded in another page (frame-ancestors 'none')."
+			}
+			return true, host + " only allows specific sites to embed it, and OpenPaw is not one of them (frame-ancestors " + value + ")."
+		}
+	}
+	return false, ""
 }
 
 // ServeFile serves one local file to the canvas iframe.

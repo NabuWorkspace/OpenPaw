@@ -1,6 +1,6 @@
 {
   "name": "@openpaw-ai/openpaw",
-  "version": "1.3.6",
+  "version": "1.3.7",
   "description": "AI-powered agent management platform",
   "repository": {
     "type": "git",
@@ -15,10 +15,10 @@
     "node": ">=18"
   },
   "optionalDependencies": {
-    "@openpaw-ai/darwin-arm64": "1.3.6",
-    "@openpaw-ai/darwin-x64": "1.3.6",
-    "@openpaw-ai/linux-x64": "1.3.6",
-    "@openpaw-ai/linux-arm64": "1.3.6",
-    "@openpaw-ai/win32-x64": "1.3.6"
+    "@openpaw-ai/darwin-arm64": "1.3.7",
+    "@openpaw-ai/darwin-x64": "1.3.7",
+    "@openpaw-ai/linux-x64": "1.3.7",
+    "@openpaw-ai/linux-arm64": "1.3.7",
+    "@openpaw-ai/win32-x64": "1.3.7"
   }
 }
