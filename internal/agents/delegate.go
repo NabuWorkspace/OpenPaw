@@ -276,7 +276,7 @@ func (m *Manager) roleChatSubAgent(ctx context.Context, agentSlug, task, threadI
 	systemPrompt += fmt.Sprintf("\n\nCurrent time: %s", time.Now().Format("Monday, January 2, 2006 at 3:04 PM MST"))
 
 	// Sub-agent timeout
-	subCtx, cancel := context.WithTimeout(ctx, time.Duration(subAgentTimeoutMin)*time.Minute)
+	subCtx, cancel := context.WithTimeout(llm.WithNested(ctx), time.Duration(subAgentTimeoutMin)*time.Minute)
 	defer cancel()
 
 	provider := m.ProviderFor(providerName)
@@ -296,19 +296,6 @@ func (m *Manager) roleChatSubAgent(ctx context.Context, agentSlug, task, threadI
 				})
 			}
 		},
-	}
-
-	// Sub-agents get call_tool (for HTTP tools) but NOT delegate_task (no recursion)
-	if m.ToolMgr != nil {
-		workspaceID := m.threadWorkspaceID(threadID)
-		toolsSection := m.buildToolsPromptSection(agentSlug, workspaceID)
-		if toolsSection != "" {
-			cfg.System += "\n\n---\n\n" + toolsSection
-			cfg.ExtraTools = append(cfg.ExtraTools, llm.BuildCallToolDef())
-			cfg.ExtraHandlers = map[string]llm.ToolHandler{
-				"call_tool": m.makeCallToolHandler(workspaceID),
-			}
-		}
 	}
 
 	result, err := provider.RunAgentLoop(subCtx, cfg, task)

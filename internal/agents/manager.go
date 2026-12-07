@@ -1,7 +1,6 @@
 package agents
 
 import (
-	"context"
 	"fmt"
 	"io/fs"
 	"strings"
@@ -12,26 +11,12 @@ import (
 	"github.com/openpaw/openpaw/internal/database"
 	llm "github.com/openpaw/openpaw/internal/llm"
 	"github.com/openpaw/openpaw/internal/logger"
-	"github.com/openpaw/openpaw/internal/media"
 	"github.com/openpaw/openpaw/internal/models"
 )
 
 const maxConcurrentAgents = 5
 
 type BroadcastFunc func(msgType string, payload interface{})
-
-// ToolManager is the interface for the tool process manager (avoids circular imports).
-type ToolManager interface {
-	CompileTool(toolID string) error
-	StartTool(toolID string) error
-	StopTool(toolID string) error
-	RestartTool(toolID string) error
-	WaitForHealth(toolID string, timeout time.Duration) error
-	GetStatus(toolID string) map[string]interface{}
-	CallTool(toolID, endpoint string, payload []byte) ([]byte, error)
-	CallToolWithContext(ctx context.Context, toolID, endpoint string, payload []byte) ([]byte, error)
-	FetchFile(toolID, path string) ([]byte, string, error) // returns body, contentType, error
-}
 
 // MemoryManager is the interface for the per-agent memory system (avoids circular imports).
 type MemoryManager interface {
@@ -59,15 +44,14 @@ type StreamTool struct {
 }
 
 type Manager struct {
-	db                   *database.DB
-	toolsDir             string
-	DataDir              string
-	DashboardsDir        string
-	agents               map[string]*runningAgent
-	mu                   sync.RWMutex
-	broadcast            BroadcastFunc
-	client               *llm.Client
-	Providers            *llm.ProviderRouter
+	db        *database.DB
+	DataDir   string
+	agents    map[string]*runningAgent
+	mu        sync.RWMutex
+	broadcast BroadcastFunc
+	Providers *llm.ProviderRouter
+	// Build hands coding work to the Build app. Nil disables the build_* tools.
+	Build                *BuildClient
 	GatewayModel         string
 	BuilderModel         string
 	MaxTurns             int
@@ -75,30 +59,14 @@ type Manager struct {
 	AutoCompactEnabled   bool
 	AutoCompactThreshold int // percentage (0-100), default 85
 	ContextLimitOverride int // 0 = use model default
-	ToolMgr              ToolManager
 	MemoryMgr            MemoryManager
 	FrontendFS           fs.FS
 	NotifyFn             func(models.NotificationInput)
-	// TmuxWatchFn / TmuxUnwatchFn back the tmux_watch and tmux_unwatch tools.
-	// Injected because starting a watch has to post into a chat thread, which
-	// lives in handlers — and handlers already imports this package.
-	TmuxWatchFn   TmuxWatchStarter
-	TmuxUnwatchFn TmuxWatchStopper
-	// BuildRequestFn backs request_build, letting a specialist agent hand a
-	// service or dashboard to the builder instead of telling the user to go and
-	// ask the gateway for it. Injected for the same reason as TmuxWatchFn.
-	BuildRequestFn BuildRequester
 	// Scheduler backs the schedule_* tools, so an agent can set up a recurring
 	// routine itself instead of describing how the user could. Nil disables
 	// them — a run with no scheduler wired in must not offer to schedule things
 	// it cannot register.
-	Scheduler SchedulerControl
-	// SecretsMgr backs get_secret, letting an agent read a credential's value
-	// when the task needs it. Nil leaves agents with names only.
-	SecretsMgr SecretDecryptor
-	// MediaRegistry backs the studio_* tools. Nil disables them.
-	MediaRegistry   *media.Registry
-	manifestCache   sync.Map // map[toolID][]byte
+	Scheduler       SchedulerControl
 	streamStates    sync.Map // map[threadID]*StreamState
 	activeSubAgents int32    // atomic counter for concurrent sub-agents
 }
@@ -109,16 +77,11 @@ type runningAgent struct {
 	doneCh chan struct{}
 }
 
-func NewManager(db *database.DB, toolsDir string, broadcast BroadcastFunc, client *llm.Client) *Manager {
+func NewManager(db *database.DB, broadcast BroadcastFunc) *Manager {
 	return &Manager{
-		db:        db,
-		toolsDir:  toolsDir,
-		agents:    make(map[string]*runningAgent),
-		broadcast: broadcast,
-		client:    client,
-		// Sonnet is the default across the board: the Gateway does the routing
-		// and delegation reasoning for every message, and Haiku was too weak at
-		// it to be worth the saving.
+		db:                   db,
+		agents:               make(map[string]*runningAgent),
+		broadcast:            broadcast,
 		GatewayModel:         llm.ModelSonnet,
 		BuilderModel:         llm.ModelSonnet,
 		MaxTurns:             300,
@@ -130,7 +93,10 @@ func NewManager(db *database.DB, toolsDir string, broadcast BroadcastFunc, clien
 }
 
 func ParseModel(s string, fallback string) string {
-	return llm.ResolveModel(s, fallback)
+	if s == "" {
+		return fallback
+	}
+	return s
 }
 
 func (m *Manager) AgentTimeout() time.Duration {
@@ -144,19 +110,23 @@ func (m *Manager) Broadcast(msgType string, payload interface{}) {
 	m.broadcast(msgType, payload)
 }
 
-// Client returns the OpenRouter client. It is always available regardless of
-// the active provider — image generation and balance info stay on OpenRouter.
-func (m *Manager) Client() *llm.Client {
-	return m.client
-}
-
-// Provider returns the active LLM provider (OpenRouter, Claude Code, or
-// Codex). All chat/agent inference must go through this.
+// Provider returns the app-wide default engine (Claude Code, Codex, or
+// Antigravity). Agent turns should prefer ProviderFor(agent's engine).
 func (m *Manager) Provider() llm.Provider {
 	if m.Providers != nil {
 		return m.Providers.Active()
 	}
-	return m.client
+	return nil
+}
+
+// UtilityProvider returns the engine for stateless helper calls (titles,
+// summaries, compaction, memory capture). Never Antigravity — see
+// llm.ProviderRouter.Utility.
+func (m *Manager) UtilityProvider() llm.Provider {
+	if m.Providers != nil {
+		return m.Providers.Utility()
+	}
+	return nil
 }
 
 // ProviderFor returns an agent's configured engine when it is usable, otherwise
@@ -186,16 +156,11 @@ func (m *Manager) GatewayName() string {
 // live in that workspace or are global (workspace_id IS NULL).
 func (m *Manager) buildAgentList(workspaceID string) string {
 	rows, err := m.db.Query(
-		`SELECT ar.slug, ar.name, ar.description, COALESCE(GROUP_CONCAT(t.name), '')
+		`SELECT ar.slug, ar.name, ar.description
 		 FROM agent_roles ar
-		 LEFT JOIN agent_tool_access ata ON ata.agent_role_slug = ar.slug
-		 LEFT JOIN tools t ON t.id = ata.tool_id
-		  AND t.deleted_at IS NULL
-		  AND (t.workspace_id IS NULL OR t.workspace_id = ?)
 		 WHERE ar.enabled = 1 AND (ar.workspace_id IS NULL OR ar.workspace_id = ?)
-		 GROUP BY ar.slug, ar.name, ar.description
 		 ORDER BY ar.sort_order ASC`,
-		workspaceID, workspaceID,
+		workspaceID,
 	)
 	if err != nil {
 		return ""
@@ -204,46 +169,27 @@ func (m *Manager) buildAgentList(workspaceID string) string {
 
 	var sb strings.Builder
 	for rows.Next() {
-		var slug, name, desc, toolsCSV string
-		if err := rows.Scan(&slug, &name, &desc, &toolsCSV); err != nil {
+		var slug, name, desc string
+		if err := rows.Scan(&slug, &name, &desc); err != nil {
 			logger.Warn("scan agent role row: %v", err)
 			continue
 		}
-		sb.WriteString(fmt.Sprintf("- %s (slug: %s): %s", name, slug, desc))
-		if toolsCSV != "" {
-			sb.WriteString(fmt.Sprintf(" [services: %s]", toolsCSV))
-		}
-		sb.WriteString("\n")
+		sb.WriteString(fmt.Sprintf("- %s (slug: %s): %s\n", name, slug, desc))
 	}
 	return sb.String()
 }
 
-func CheckAPIKey(client *llm.Client) {
-	if client == nil || !client.IsConfigured() {
-		logger.Warn("OpenRouter API key not configured — chat agents will not work")
-		logger.Warn("Set OPENROUTER_API_KEY env var or configure via Settings")
-		return
-	}
-	logger.Success("OpenRouter API key configured")
-}
-
-// CheckProvider logs the active LLM provider and whether it is ready.
+// CheckProvider logs the default engine and whether its CLI is ready.
 func CheckProvider(router *llm.ProviderRouter) {
-	if router == nil {
+	if router == nil || router.Active() == nil {
+		logger.Warn("No agent CLI registered — install claude, codex, or agy")
 		return
 	}
-	active := router.Active()
-	switch active.Name() {
-	case llm.ProviderOpenRouter:
-		CheckAPIKey(router.OpenRouter())
-	default:
-		if active.IsConfigured() {
-			logger.Success("LLM provider: %s (subscription CLI)", active.Name())
+	for _, name := range router.Names() {
+		if router.Get(name).IsConfigured() {
+			logger.Success("Engine %s ready", name)
 		} else {
-			logger.Warn("LLM provider %s selected but its CLI is not available — chat agents will not work until it is installed and logged in", active.Name())
-		}
-		if !router.OpenRouter().IsConfigured() {
-			logger.Info("OpenRouter key not set — image generation disabled (optional)")
+			logger.Info("Engine %s not installed", name)
 		}
 	}
 }
@@ -293,10 +239,6 @@ func (m *Manager) StopAgent(agentID string) error {
 	<-ra.doneCh
 
 	m.updateAgentStatus(agentID, "stopped", "", "stopped by user")
-
-	if ra.agent.WorkOrderID != "" {
-		UpdateWorkOrderStatus(m.db, ra.agent.WorkOrderID, WorkOrderFailed, "agent stopped by user")
-	}
 
 	logger.Warn("Stopped agent %s", agentID)
 	return nil
@@ -420,9 +362,4 @@ func (m *Manager) UpdateStreamTool(threadID string, tool StreamTool) {
 // ClearStreamState removes the streaming state for a thread.
 func (m *Manager) ClearStreamState(threadID string) {
 	m.streamStates.Delete(threadID)
-}
-
-// GatewayAnalyzeBootstrap is a convenience wrapper around GatewayAnalyze with no routing hints.
-func (m *Manager) GatewayAnalyzeBootstrap(ctx context.Context, userMessage, threadID string, history []ThreadMessage) (*GatewayResponse, *llm.UsageInfo, error) {
-	return m.GatewayAnalyze(ctx, userMessage, threadID, history, nil)
 }

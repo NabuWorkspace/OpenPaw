@@ -18,7 +18,7 @@ import (
 // The legacy un-suffixed keys are kept as OpenRouter's, so existing installs
 // keep the model they already had.
 func providerModelKey(role, provider string) string {
-	if provider == llm.ProviderOpenRouter || provider == "" {
+	if provider == "" {
 		return role // "gateway_model" / "builder_model"
 	}
 	return role + "_" + provider
@@ -58,18 +58,11 @@ func LoadProviderModels(db *database.DB, providers *llm.ProviderRouter, provider
 	return out
 }
 
-// defaultModelsFor is the sensible starting pair for a provider. Both roles get
-// the mid tier: the gateway does routing reasoning on every message, and the
-// cheapest tier was measurably worse at it.
+// defaultModelsFor is the starting pair for a provider. "gateway_model" now
+// only serves background helpers (compaction, memory capture, dreaming), so it
+// defaults to the fast tier; providers map tiers to their native ids.
 func defaultModelsFor(provider string) (gateway, builder string) {
-	switch provider {
-	case "claude-code":
-		return "sonnet", "sonnet"
-	case "codex":
-		return "gpt-5.5", "gpt-5.5"
-	default:
-		return llm.ModelSonnet, llm.ModelSonnet
-	}
+	return llm.ModelHaiku, llm.ModelSonnet
 }
 
 // ApplyProviderModels points the agent manager at a provider's models. Called

@@ -17,7 +17,6 @@ import (
 	llm "github.com/openpaw/openpaw/internal/llm"
 	"github.com/openpaw/openpaw/internal/middleware"
 	"github.com/openpaw/openpaw/internal/models"
-	"github.com/openpaw/openpaw/internal/secrets"
 )
 
 func validatePassword(password string) string {
@@ -333,24 +332,14 @@ func (h *AuthHandler) UploadAvatar(w http.ResponseWriter, r *http.Request) {
 }
 
 type SetupHandler struct {
-	db         *database.DB
-	auth       *auth.Service
-	secretsMgr *secrets.Manager
-	client     *llm.Client
-	providers  *llm.ProviderRouter
-	dataDir    string
+	db        *database.DB
+	auth      *auth.Service
+	providers *llm.ProviderRouter
+	dataDir   string
 }
 
-func NewSetupHandler(db *database.DB, authService *auth.Service, secretsMgr *secrets.Manager, client *llm.Client, providers *llm.ProviderRouter, dataDir string) *SetupHandler {
-	return &SetupHandler{db: db, auth: authService, secretsMgr: secretsMgr, client: client, providers: providers, dataDir: dataDir}
-}
-
-// provider returns the active LLM provider, falling back to the OpenRouter client.
-func (h *SetupHandler) provider() llm.Provider {
-	if h.providers != nil {
-		return h.providers.Active()
-	}
-	return h.client
+func NewSetupHandler(db *database.DB, authService *auth.Service, providers *llm.ProviderRouter, dataDir string) *SetupHandler {
+	return &SetupHandler{db: db, auth: authService, providers: providers, dataDir: dataDir}
 }
 
 func (h *SetupHandler) Status(w http.ResponseWriter, r *http.Request) {
@@ -385,8 +374,7 @@ func (h *SetupHandler) Init(w http.ResponseWriter, r *http.Request) {
 		Password     string   `json:"password"`
 		DisplayName  string   `json:"display_name"`
 		EnabledRoles []string `json:"enabled_roles"`
-		APIKey       string   `json:"api_key"`
-		Provider     string   `json:"provider"` // optional: claude-code / codex instead of an API key
+		Provider     string   `json:"provider"` // claude-code | codex | agy
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -424,25 +412,8 @@ func (h *SetupHandler) Init(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Save API key if provided
-	if req.APIKey != "" && h.secretsMgr != nil {
-		testClient := llm.NewClient(req.APIKey)
-		valCtx, valCancel := context.WithTimeout(r.Context(), 10*time.Second)
-		defer valCancel()
-		if err := testClient.ValidateKey(valCtx); err == nil {
-			encrypted, encErr := h.secretsMgr.Encrypt(req.APIKey)
-			if encErr == nil {
-				keyID := generateID()
-				h.db.Exec("INSERT INTO settings (id, key, value) VALUES (?, ?, ?)", keyID, "openrouter_api_key", encrypted)
-				if h.client != nil {
-					h.client.UpdateAPIKey(req.APIKey)
-				}
-			}
-		}
-	}
-
 	// Select a subscription CLI provider if requested (alternative to an API key)
-	if req.Provider != "" && req.Provider != llm.ProviderOpenRouter && h.providers != nil {
+	if req.Provider != "" && h.providers != nil {
 		if p := h.providers.Get(req.Provider); p != nil && p.IsConfigured() {
 			h.providers.SetActive(req.Provider)
 			h.db.Exec(
@@ -452,8 +423,8 @@ func (h *SetupHandler) Init(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Seed preset agent roles
-	agents.SeedPresetRoles(h.db, req.EnabledRoles)
+	// Seed the starter staff
+	agents.SeedPresetRoles(h.db, h.dataDir, req.EnabledRoles)
 
 	token, err := h.auth.GenerateToken(id, req.Username)
 	if err != nil {
@@ -501,64 +472,55 @@ func (h *SetupHandler) Personalize(w http.ResponseWriter, r *http.Request) {
 
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
-		name = "Gateway"
+		name = "Chief"
 	}
-
 	avatarPath := strings.TrimSpace(req.AvatarPath)
 	if avatarPath == "" {
 		avatarPath = "/avatars/avatar-4.webp"
 	}
 
-	// Update builder agent role with name and avatar
-	_, err := h.db.Exec(
-		"UPDATE agent_roles SET name = ?, avatar_path = ?, updated_at = ? WHERE slug = 'builder'",
-		name, avatarPath, time.Now().UTC(),
-	)
-	if err != nil {
+	// The chief of staff is the first agent by sort order.
+	var slug string
+	h.db.QueryRow("SELECT slug FROM agent_roles ORDER BY sort_order ASC LIMIT 1").Scan(&slug)
+	if slug == "" {
+		writeError(w, http.StatusNotFound, "no agents to personalize")
+		return
+	}
+	if _, err := h.db.Exec(
+		"UPDATE agent_roles SET name = ?, avatar_path = ?, updated_at = ? WHERE slug = ?",
+		name, avatarPath, time.Now().UTC(), slug,
+	); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update agent")
 		return
 	}
 
-	// Write GOAL.md if goal provided
+	dir := agents.AgentDir(h.dataDir, slug)
+	os.MkdirAll(dir, 0755)
 	goal := strings.TrimSpace(req.Goal)
 	if goal != "" {
-		goalPath := filepath.Join(h.dataDir, "gateway", agents.FileGoal)
-		os.MkdirAll(filepath.Dir(goalPath), 0755)
-		if err := os.WriteFile(goalPath, []byte(goal), 0644); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to write goal")
-			return
-		}
+		os.WriteFile(filepath.Join(dir, agents.FileUser), []byte("## What I want from my staff\n\n"+goal+"\n"), 0644)
 	}
 
-	// Generate SOUL.md from name + goal using a fast model
-	if provider := h.provider(); provider != nil && provider.IsConfigured() {
+	var provider llm.Provider
+	if h.providers != nil {
+		provider = h.providers.Utility()
+	}
+	if provider != nil {
 		soulPrompt := fmt.Sprintf(
-			"Generate a short personality file (SOUL.md) for an AI assistant named %q. "+
-				"Include an emoji that represents them, a one-word vibe, and 3-4 bullet points about their personality and speaking style. "+
-				"Keep it under 15 lines. Use markdown.",
+			"Write a short personality file (SOUL.md) for %q, the user's AI chief of staff who runs a small team of specialist agents. "+
+				"Include an emoji, a one-word vibe, and 3-4 bullets about personality and speaking style. Under 15 lines of markdown.",
 			name,
 		)
 		if goal != "" {
-			soulPrompt += fmt.Sprintf("\n\nTheir primary goal is: %s\nWeave this goal into their identity.", goal)
+			soulPrompt += "\n\nThe user wants this from their staff: " + goal
 		}
-
-		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 		defer cancel()
-
-		provider := h.provider()
-		soulModel := "google/gemini-2.0-flash-001"
-		if provider.Name() != llm.ProviderOpenRouter {
-			soulModel = provider.ResolveModel("haiku", llm.ModelHaiku)
-		}
-		soul, _, err := provider.RunOneShot(ctx, soulModel, "You write concise AI personality profiles.", soulPrompt)
+		soul, _, err := provider.RunOneShot(ctx, provider.ResolveModel("haiku", llm.ModelHaiku), "You write concise AI personality profiles.", soulPrompt)
 		if err == nil && strings.TrimSpace(soul) != "" {
-			soulPath := filepath.Join(h.dataDir, "gateway", agents.FileSoul)
-			os.WriteFile(soulPath, []byte(strings.TrimSpace(soul)), 0644)
+			os.WriteFile(filepath.Join(dir, agents.FileSoul), []byte(strings.TrimSpace(soul)), 0644)
 		}
 	}
-
-	// Delete BOOTSTRAP.md to skip chat-based onboarding
-	agents.DeleteGatewayBootstrap(h.dataDir)
 
 	writeJSON(w, http.StatusOK, map[string]string{"message": "personalization complete"})
 }

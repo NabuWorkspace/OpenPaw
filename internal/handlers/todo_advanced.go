@@ -10,7 +10,6 @@ import (
 	"time"
 
 	llm "github.com/openpaw/openpaw/internal/llm"
-	"github.com/openpaw/openpaw/internal/media"
 	"github.com/openpaw/openpaw/internal/middleware"
 )
 
@@ -48,11 +47,6 @@ func (h *TodoListsHandler) resolveAttachment(a TodoAttachment) TodoAttachment {
 		var filename string
 		if h.db.QueryRow("SELECT filename FROM context_files WHERE id = ?", ref).Scan(&filename) == nil && filename != "" {
 			a.Path = filepath.Join(h.dataDir, "context", filename)
-		}
-	case "media":
-		var filename string
-		if h.db.QueryRow("SELECT filename FROM media WHERE id = ?", ref).Scan(&filename) == nil && filename != "" {
-			a.Path = filepath.Join(media.Dir(h.dataDir), filename)
 		}
 	}
 	return a

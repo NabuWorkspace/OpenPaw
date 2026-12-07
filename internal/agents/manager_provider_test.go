@@ -26,35 +26,32 @@ func (p *agentProviderStub) RunOneShot(context.Context, string, string, string) 
 }
 
 func TestProviderForSelectsAgentEngineWithoutChangingGlobalDefault(t *testing.T) {
-	openrouter := llm.NewClient("")
-	router := llm.NewProviderRouter(openrouter)
+	router := llm.NewProviderRouter()
 	claude := &agentProviderStub{name: llm.ProviderClaudeCode, configured: true}
 	codex := &agentProviderStub{name: llm.ProviderCodex, configured: true}
 	router.Register(claude)
 	router.Register(codex)
 
-	manager := &Manager{client: openrouter, Providers: router}
-	if got := manager.ProviderFor(llm.ProviderClaudeCode); got != claude {
-		t.Fatalf("Claude agent got %T, want configured Claude provider", got)
-	}
+	manager := &Manager{Providers: router}
 	if got := manager.ProviderFor(llm.ProviderCodex); got != codex {
 		t.Fatalf("Codex agent got %T, want configured Codex provider", got)
 	}
-	if router.ActiveName() != llm.ProviderOpenRouter {
+	if router.ActiveName() != llm.ProviderClaudeCode {
 		t.Fatalf("agent selection changed global provider to %q", router.ActiveName())
 	}
 }
 
 func TestProviderForFallsBackWhenAgentEngineUnavailable(t *testing.T) {
-	openrouter := llm.NewClient("")
-	router := llm.NewProviderRouter(openrouter)
+	router := llm.NewProviderRouter()
+	claude := &agentProviderStub{name: llm.ProviderClaudeCode, configured: true}
+	router.Register(claude)
 	router.Register(&agentProviderStub{name: llm.ProviderCodex, configured: false})
-	manager := &Manager{client: openrouter, Providers: router}
+	manager := &Manager{Providers: router}
 
-	if got := manager.ProviderFor(llm.ProviderCodex); got != openrouter {
+	if got := manager.ProviderFor(llm.ProviderCodex); got != claude {
 		t.Fatalf("unavailable agent provider did not fall back to active provider")
 	}
-	if got := manager.ProviderFor(""); got != openrouter {
+	if got := manager.ProviderFor(""); got != claude {
 		t.Fatalf("blank agent provider did not inherit active provider")
 	}
 }

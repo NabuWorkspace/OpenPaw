@@ -123,10 +123,12 @@ func (p *CodexProvider) RunAgentLoop(ctx context.Context, cfg llm.AgentConfig, u
 	if !p.IsConfigured() {
 		return nil, fmt.Errorf("Codex CLI not found — install it and run `codex login` to use your ChatGPT subscription")
 	}
-	if err := acquireSem(ctx, p.sem); err != nil {
-		return nil, err
+	if !llm.IsNested(ctx) {
+		if err := acquireSem(ctx, p.sem); err != nil {
+			return nil, err
+		}
+		defer func() { <-p.sem }()
 	}
-	defer func() { <-p.sem }()
 
 	var resumeID string
 	if cfg.Session != nil && p.store != nil {

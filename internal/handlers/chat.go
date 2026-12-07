@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -37,9 +36,7 @@ type MemoryReflector interface {
 type ChatHandler struct {
 	db               *database.DB
 	agentManager     *agents.Manager
-	toolsDir         string
 	dataDir          string
-	dashboardsDir    string
 	threadCancels    sync.Map // map[threadID]context.CancelFunc
 	compactingGuard  sync.Map // map[threadID]bool — prevents double-compaction
 	multiAgentActive sync.Map // map[threadID]bool — suppresses per-agent agent_completed during multi-agent sequences
@@ -64,9 +61,8 @@ func truncateStr(s string, max int, ellipsis bool) string {
 	return s[:max]
 }
 
-func NewChatHandler(db *database.DB, agentManager *agents.Manager, toolsDir, dataDir string) *ChatHandler {
-	dashboardsDir := filepath.Join(dataDir, "..", "dashboards")
-	return &ChatHandler{db: db, agentManager: agentManager, toolsDir: toolsDir, dataDir: dataDir, dashboardsDir: dashboardsDir}
+func NewChatHandler(db *database.DB, agentManager *agents.Manager, dataDir string) *ChatHandler {
+	return &ChatHandler{db: db, agentManager: agentManager, dataDir: dataDir}
 }
 
 // parseAggregatedTimestamp handles timestamps returned by SQLite expressions
@@ -156,23 +152,7 @@ func (h *ChatHandler) ListThreads(w http.ResponseWriter, r *http.Request) {
 
 // ActiveThreadIds returns all thread IDs that currently have active work orders or streaming agents.
 func (h *ChatHandler) ActiveThreadIds(w http.ResponseWriter, r *http.Request) {
-	rows, err := h.db.Query(
-		`SELECT DISTINCT thread_id FROM work_orders WHERE status IN (?, ?)`,
-		string(agents.WorkOrderPending), string(agents.WorkOrderInProgress),
-	)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to query active threads")
-		return
-	}
-	defer rows.Close()
-
 	seen := make(map[string]bool)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err == nil {
-			seen[id] = true
-		}
-	}
 
 	// Also include threads with active routing (non-builder chats)
 	h.threadCancels.Range(func(key, _ interface{}) bool {
@@ -215,10 +195,6 @@ func (h *ChatHandler) CreateThread(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create thread")
 		return
 	}
-
-	// The Gateway is a participant of every chat — add it up front so a new,
-	// empty thread already shows Gateway in "Agents in chat".
-	h.addThreadMember(id, "builder")
 
 	userID := middleware.GetUserID(r.Context())
 	h.db.LogAudit(userID, "chat_thread_created", "chat", "chat_thread", id, req.Title)
@@ -388,31 +364,9 @@ func (h *ChatHandler) UpdateThread(w http.ResponseWriter, r *http.Request) {
 func (h *ChatHandler) ThreadStatus(w http.ResponseWriter, r *http.Request) {
 	threadID := chi.URLParam(r, "id")
 
-	// Check for active work orders on this thread
-	var woID, woStatus, woTitle, woType string
-	var agentID string
-	err := h.db.QueryRow(
-		`SELECT wo.id, wo.status, wo.title, wo.type, wo.agent_id
-		 FROM work_orders wo WHERE wo.thread_id = ? ORDER BY wo.created_at DESC LIMIT 1`,
-		threadID,
-	).Scan(&woID, &woStatus, &woTitle, &woType, &agentID)
-
 	status := map[string]interface{}{
 		"thread_id": threadID,
 		"active":    false,
-	}
-
-	if err == nil && (woStatus == string(agents.WorkOrderPending) || woStatus == string(agents.WorkOrderInProgress)) {
-		status["active"] = true
-		status["work_order_id"] = woID
-		status["work_order_status"] = woStatus
-		status["work_order_title"] = woTitle
-		status["work_order_type"] = woType
-		status["agent_id"] = agentID
-	} else if err == nil {
-		status["work_order_id"] = woID
-		status["work_order_status"] = woStatus
-		status["work_order_title"] = woTitle
 	}
 
 	// A cancel func is stored for the whole routing lifecycle (analyzing →
@@ -1101,54 +1055,12 @@ func (h *ChatHandler) compactThreadWith(ctx context.Context, threadID string, su
 // the model of the agent who last responded — resolved through the active
 // provider so tier names map to real models. Falls back to the builder model.
 func (h *ChatHandler) getEffectiveContextLimit(threadID string) int {
-	if h.agentManager == nil {
-		return llm.ContextWindowForModel(llm.ModelSonnet)
-	}
-	if h.agentManager.ContextLimitOverride > 0 {
+	if h.agentManager != nil && h.agentManager.ContextLimitOverride > 0 {
 		return h.agentManager.ContextLimitOverride
 	}
-
-	// CLI subscription providers (Claude Code / Codex) run a 1M-token session
-	// window — the per-model OpenRouter windows below don't apply to them, and
-	// using the 200k tier default would auto-compact far too early (the UI shows
-	// 1M via CLI_CONTEXT_LIMIT, so both must agree).
-	if h.agentManager != nil {
-		switch h.agentManager.Provider().Name() {
-		case llm.ProviderClaudeCode, llm.ProviderCodex:
-			return llm.CLIContextWindow
-		}
-	}
-
-	// OpenRouter: use the LARGEST context window among the models the thread's
-	// agents actually use, so a single small-model turn (e.g. the Gateway on
-	// Haiku, 200k) doesn't collapse the limit and trigger early auto-compaction
-	// on a thread that's really running a 1M-window model.
-	best := 0
-	if threadID != "" {
-		rows, err := h.db.Query(
-			`SELECT DISTINCT COALESCE(ar.model, '') FROM chat_messages cm
-			 JOIN agent_roles ar ON ar.slug = cm.agent_role_slug
-			 WHERE cm.thread_id = ? AND cm.role = 'assistant' AND cm.agent_role_slug != ''`, threadID,
-		)
-		if err == nil {
-			defer rows.Close()
-			for rows.Next() {
-				var m string
-				if rows.Scan(&m) == nil && m != "" && h.agentManager != nil {
-					if w := llm.ContextWindowForModel(h.agentManager.Provider().ResolveModel(m, llm.ModelSonnet)); w > best {
-						best = w
-					}
-				}
-			}
-		}
-	}
-	if best == 0 && h.agentManager != nil {
-		best = llm.ContextWindowForModel(h.agentManager.Provider().ResolveModel(h.agentManager.BuilderModel, llm.ModelSonnet))
-	}
-	if best == 0 {
-		best = llm.ContextWindowForModel(llm.ModelSonnet)
-	}
-	return best
+	// Every engine is a CLI session with a 1M-token window; the UI shows the
+	// same CLI_CONTEXT_LIMIT, so both agree on when to auto-compact.
+	return llm.CLIContextWindow
 }
 
 // threadContextUsed reports how much of the context window the thread's next
@@ -1429,23 +1341,6 @@ func (h *ChatHandler) StopThread(w http.ResponseWriter, r *http.Request) {
 			cancel()
 			stopped = true
 		}
-	}
-
-	// 2. Stop any active builder agent associated with this thread
-	var agentID, woID, woStatus string
-	err := h.db.QueryRow(
-		`SELECT wo.agent_id, wo.id, wo.status FROM work_orders wo
-		 WHERE wo.thread_id = ? AND wo.status IN ('pending', 'in_progress')
-		 ORDER BY wo.created_at DESC LIMIT 1`,
-		threadID,
-	).Scan(&agentID, &woID, &woStatus)
-	if err == nil && agentID != "" {
-		if stopErr := h.agentManager.StopAgent(agentID); stopErr == nil {
-			stopped = true
-		}
-	} else if err == nil && woStatus == string(agents.WorkOrderPending) {
-		agents.UpdateWorkOrderStatus(h.db, woID, agents.WorkOrderCancelled, "stopped by user")
-		stopped = true
 	}
 
 	// Keep whatever was written. The old behaviour discarded it and saved the

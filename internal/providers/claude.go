@@ -223,10 +223,12 @@ func (p *ClaudeProvider) RunAgentLoop(ctx context.Context, cfg llm.AgentConfig, 
 	if !p.IsConfigured() {
 		return nil, fmt.Errorf("Claude Code CLI not found — install it and run `claude` once to log in with your subscription")
 	}
-	if err := acquireSem(ctx, p.sem); err != nil {
-		return nil, err
+	if !llm.IsNested(ctx) {
+		if err := acquireSem(ctx, p.sem); err != nil {
+			return nil, err
+		}
+		defer func() { <-p.sem }()
 	}
-	defer func() { <-p.sem }()
 
 	var resumeID string
 	if cfg.Session != nil && p.store != nil {
@@ -272,7 +274,7 @@ func reportMCPStatus(bin string, servers []claudeMCPServer, baseURL string) {
 }
 
 func (p *ClaudeProvider) runOnce(ctx context.Context, cfg llm.AgentConfig, userMessage, resumeID string) (*llm.AgentResult, string, error) {
-	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config"}
+	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--strict-mcp-config"}
 
 	model := llm.TierForModel(cfg.Model, "")
 	args = append(args, "--model", model)
@@ -348,6 +350,10 @@ func (p *ClaudeProvider) runOnce(ctx context.Context, cfg llm.AgentConfig, userM
 		finalRes   *claudeLine
 		toolNames  = map[string]string{}
 		sawAnyLine bool
+		// streamed is true once token deltas arrive, so whole assistant
+		// blocks are only used to build the final text, not re-emitted.
+		streamed bool
+		newBlock bool
 	)
 
 	onLine := func(line []byte) {
@@ -358,6 +364,22 @@ func (p *ClaudeProvider) runOnce(ctx context.Context, cfg llm.AgentConfig, userM
 		sawAnyLine = true
 
 		switch cl.Type {
+		case "stream_event":
+			if cl.Event == nil {
+				return
+			}
+			switch {
+			case cl.Event.Type == "content_block_start":
+				newBlock = true
+			case cl.Event.Type == "content_block_delta" && cl.Event.Delta.Type == "text_delta" && cl.Event.Delta.Text != "":
+				text := cl.Event.Delta.Text
+				// Match textBuf, which joins text blocks with a blank line.
+				if newBlock && streamed {
+					text = "\n\n" + text
+				}
+				newBlock, streamed = false, true
+				emit(llm.StreamEvent{Type: llm.EventTextDelta, Text: text})
+			}
 		case "system":
 			if cl.Subtype == "init" {
 				if cl.SessionID != "" {
@@ -383,7 +405,9 @@ func (p *ClaudeProvider) runOnce(ctx context.Context, cfg llm.AgentConfig, userM
 						textBuf.WriteString("\n\n")
 					}
 					textBuf.WriteString(block.Text)
-					emit(llm.StreamEvent{Type: llm.EventTextDelta, Text: block.Text})
+					if !streamed {
+						emit(llm.StreamEvent{Type: llm.EventTextDelta, Text: block.Text})
+					}
 				case "tool_use":
 					toolNames[block.ID] = block.Name
 					emit(llm.StreamEvent{
@@ -532,6 +556,14 @@ type claudeLine struct {
 	// without it a run whose OpenPaw tools never arrived looks like a run where
 	// the agent simply chose not to use them.
 	MCPServers []claudeMCPServer `json:"mcp_servers"`
+	// Event is set on "stream_event" lines (--include-partial-messages).
+	Event *struct {
+		Type  string `json:"type"`
+		Delta struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"delta"`
+	} `json:"event"`
 }
 
 type claudeMCPServer struct {

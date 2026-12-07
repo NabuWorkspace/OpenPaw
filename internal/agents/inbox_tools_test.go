@@ -1,11 +1,14 @@
 package agents
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/openpaw/openpaw/internal/database"
+	llm "github.com/openpaw/openpaw/internal/llm"
 )
 
 func TestInboxToolsCRUDArchiveAndWorkspaceIsolation(t *testing.T) {
@@ -93,4 +96,25 @@ func TestInboxToolDefinitionsMatchHandlers(t *testing.T) {
 			t.Errorf("definition %q has no handler", def.Function.Name)
 		}
 	}
+}
+func newDatabaseToolsTestDB(t *testing.T) (*database.DB, string) {
+	t.Helper()
+	db, err := database.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	workspaceID := uuid.New().String()
+	if _, err := db.Exec("INSERT INTO workspaces (id, name) VALUES (?, 'Test')", workspaceID); err != nil {
+		t.Fatal(err)
+	}
+	return db, workspaceID
+}
+func callDatabaseTool(t *testing.T, handlers map[string]llm.ToolHandler, name, input string) llm.ToolResult {
+	t.Helper()
+	handler := handlers[name]
+	if handler == nil {
+		t.Fatalf("tool %q is not registered", name)
+	}
+	return handler(context.Background(), "", json.RawMessage(input))
 }

@@ -97,9 +97,6 @@ func (h *ChatHandler) ensureMessageThread(parentThreadID, messageID, content, wo
 	if err != nil {
 		return nil, false, err
 	}
-	if created > 0 {
-		h.addThreadMember(thread.ID, "builder")
-	}
 	return thread, created > 0, nil
 }
 

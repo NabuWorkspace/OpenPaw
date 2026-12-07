@@ -5,11 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/openpaw/openpaw/internal/agents"
-	llm "github.com/openpaw/openpaw/internal/llm"
 	"github.com/openpaw/openpaw/internal/middleware"
 	"github.com/openpaw/openpaw/internal/models"
 )
@@ -139,75 +136,22 @@ func (h *ChatHandler) agentMentionThread(threadID, responseMessageID, agentRespo
 	return child.ID, nil
 }
 
+// evaluateAgentMention hands the turn to an agent that another agent
+// @mentioned. No routing LLM call: a mention is an explicit hand-off, and the
+// depth limit in handleRoleChatWithDepth stops ping-pong.
 func (h *ChatHandler) evaluateAgentMention(ctx context.Context, threadID, responseMessageID, currentAgentSlug, mentionedSlug, agentResponse string, depth int) {
-	// Build a compact evaluation prompt for the gateway
-	evalMessage := fmt.Sprintf("[AGENT_MENTION_EVALUATION]\nAgent @%s mentioned @%s in their response.\n\nAgent response (excerpt):\n%s",
-		currentAgentSlug, mentionedSlug, truncateStr(agentResponse, 500, true))
-
-	hints := &agents.GatewayRoutingHints{
-		LastResponder: currentAgentSlug,
-		MentionSlug:   mentionedSlug,
-		ThreadMembers: h.getThreadMemberSlugs(threadID),
-	}
-
-	history := h.fetchThreadHistory(threadID)
-	resp, usage, err := h.agentManager.GatewayAnalyze(ctx, evalMessage, threadID, history, hints)
-	if err != nil {
-		return
-	}
-
-	var gatewayCostUSD float64
-	var gatewayInTok, gatewayOutTok int
-	if usage != nil {
-		gatewayCostUSD = usage.CostUSD
-		gatewayInTok = int(usage.InputTokens)
-		gatewayOutTok = int(usage.OutputTokens)
-	}
-
-	shouldRespond := resp.WorkOrder != nil || resp.AssignedAgent == mentionedSlug
-	if !shouldRespond {
-		return
-	}
-
 	// A mention in a top-level chat branches under the message that made it.
 	// Once inside a focused thread, further agent mentions stay in that same
 	// thread instead of creating nested threads.
-	responseThreadID, createErr := h.agentMentionThread(threadID, responseMessageID, agentResponse)
-	if createErr != nil {
+	responseThreadID, err := h.agentMentionThread(threadID, responseMessageID, agentResponse)
+	if err != nil {
 		return
 	}
 	h.addThreadMember(responseThreadID, currentAgentSlug)
-
-	// If the gateway wants to BUILD/FIX something (tool, dashboard, agent, skill)
-	// — e.g. an agent mentioned @builder to repair an erroring tool — run the
-	// full gateway action so the builder actually does the work. Without this the
-	// builder was only ever routed as a chat agent and never built anything.
-	if resp.WorkOrder != nil {
-		h.handleGatewayAction(ctx, responseThreadID, agentResponse, "system", resp, gatewayCostUSD, gatewayInTok, gatewayOutTok)
-		return
-	}
-
-	// Otherwise, if the gateway decided the mentioned agent should respond, hand off.
-	if resp.AssignedAgent == mentionedSlug {
-		h.addThreadMember(responseThreadID, mentionedSlug)
-		h.broadcastRoutingIndicator(responseThreadID, mentionedSlug)
-		h.broadcastStatus(responseThreadID, "thinking", "Thinking...")
-		h.handleRoleChatWithDepth(ctx, responseThreadID, agentResponse, mentionedSlug, depth+1, nil, gatewayCostUSD)
-	}
-}
-
-func (h *ChatHandler) generateThreadTitle(threadID, content string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	prompt := fmt.Sprintf("Generate a 2-4 word title for this chat message. Reply with ONLY the title, nothing else.\n\nMessage: %s", content)
-	title, _, err := h.agentManager.Provider().RunOneShot(ctx, h.agentManager.Provider().ResolveModel(h.agentManager.GatewayModel, llm.ModelHaiku), "", prompt)
-	if err != nil || title == "" {
-		return
-	}
-
-	title = strings.Trim(strings.TrimSpace(title), `"'`)
-	h.setThreadTitle(threadID, title)
+	h.addThreadMember(responseThreadID, mentionedSlug)
+	h.broadcastRoutingIndicator(responseThreadID, mentionedSlug)
+	h.broadcastStatus(responseThreadID, "thinking", "Thinking...")
+	h.handleRoleChatWithDepth(ctx, responseThreadID, agentResponse, mentionedSlug, depth+1)
 }
 
 func (h *ChatHandler) ListThreadMembers(w http.ResponseWriter, r *http.Request) {

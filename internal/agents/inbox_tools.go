@@ -263,3 +263,27 @@ func buildInboxPromptSection() string {
 		"You can read and search this workspace's Inbox with `list_inbox_posts`, including full report detail, and use `manage_inbox_post` for full CRUD. " +
 		"Archive posts after processing when asked; archive is recoverable, while delete is permanent. Never access posts from another workspace.\n"
 }
+
+func databaseToolDef(name, description string, params map[string]interface{}) llm.ToolDef {
+	raw, _ := json.Marshal(params)
+	return llm.ToolDef{
+		Type: "function",
+		Function: llm.FunctionDef{
+			Name:        name,
+			Description: description,
+			Parameters:  raw,
+		},
+	}
+}
+
+func databaseToolError(err error) llm.ToolResult {
+	return llm.ToolResult{Output: "Database operation failed: " + err.Error(), IsError: true}
+}
+
+func databaseToolJSON(value interface{}) llm.ToolResult {
+	raw, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return databaseToolError(err)
+	}
+	return llm.ToolResult{Output: string(raw)}
+}

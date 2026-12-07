@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -27,13 +26,12 @@ var AppVersion = "dev"
 type SystemHandler struct {
 	db        *database.DB
 	dataDir   string
-	client    *llm.Client
 	providers *llm.ProviderRouter
 	port      int
 }
 
-func NewSystemHandler(db *database.DB, dataDir string, client *llm.Client, providers *llm.ProviderRouter, port int) *SystemHandler {
-	return &SystemHandler{db: db, dataDir: dataDir, client: client, providers: providers, port: port}
+func NewSystemHandler(db *database.DB, dataDir string, providers *llm.ProviderRouter, port int) *SystemHandler {
+	return &SystemHandler{db: db, dataDir: dataDir, providers: providers, port: port}
 }
 
 func (h *SystemHandler) Info(w http.ResponseWriter, r *http.Request) {
@@ -46,13 +44,8 @@ func (h *SystemHandler) Info(w http.ResponseWriter, r *http.Request) {
 		dbSize = formatBytes(info.Size())
 	}
 
-	var toolCount, secretCount, scheduleCount int
-	h.db.QueryRow("SELECT COUNT(*) FROM tools WHERE deleted_at IS NULL").Scan(&toolCount)
-	h.db.QueryRow("SELECT COUNT(*) FROM secrets").Scan(&secretCount)
+	var scheduleCount int
 	h.db.QueryRow("SELECT COUNT(*) FROM schedules").Scan(&scheduleCount)
-
-	apiKeySource := resolveAPIKeySource(h.client)
-	apiKeyConfigured := apiKeySource != "none"
 
 	lanIP := netutil.GetLANIP()
 	tailscaleIP := netutil.GetTailscaleIP()
@@ -82,25 +75,21 @@ func (h *SystemHandler) Info(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"version":            AppVersion,
-		"go_version":         runtime.Version(),
-		"os":                 runtime.GOOS,
-		"arch":               runtime.GOARCH,
-		"uptime":             uptimeStr,
-		"db_size":            dbSize,
-		"tool_count":         toolCount,
-		"secret_count":       secretCount,
-		"schedule_count":     scheduleCount,
-		"api_key_configured": apiKeyConfigured,
-		"api_key_source":     apiKeySource,
-		"lan_ip":             lanIP,
-		"tailscale_ip":       tailscaleIP,
-		"port":               h.port,
-		"tailscale_enabled":  tailscaleEnabled == "true",
-		"bind_address":       bindAddress,
-		"remote_access":      string(mode),
-		"remote_url":         remoteURL,
-		"remote_active":      remoteURL != "",
+		"version":           AppVersion,
+		"go_version":        runtime.Version(),
+		"os":                runtime.GOOS,
+		"arch":              runtime.GOARCH,
+		"uptime":            uptimeStr,
+		"db_size":           dbSize,
+		"schedule_count":    scheduleCount,
+		"lan_ip":            lanIP,
+		"tailscale_ip":      tailscaleIP,
+		"port":              h.port,
+		"tailscale_enabled": tailscaleEnabled == "true",
+		"bind_address":      bindAddress,
+		"remote_access":     string(mode),
+		"remote_url":        remoteURL,
+		"remote_active":     remoteURL != "",
 	})
 }
 
@@ -173,84 +162,22 @@ func (h *SystemHandler) DeleteData(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"message": "all data deleted"})
 }
 
-func (h *SystemHandler) Balance(w http.ResponseWriter, r *http.Request) {
-	// CLI providers run off a flat-rate subscription — there is no balance.
-	if h.providers != nil && h.providers.ActiveName() != llm.ProviderOpenRouter {
-		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"provider":     h.providers.ActiveName(),
-			"subscription": true,
-		})
-		return
-	}
-
-	if h.client == nil || !h.client.IsConfigured() {
-		writeError(w, http.StatusServiceUnavailable, "API key not configured")
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-
-	info, err := h.client.GetKeyInfo(ctx)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "Failed to fetch balance: "+err.Error())
-		return
-	}
-
-	credits, _ := h.client.GetCredits(ctx)
-
-	resp := map[string]interface{}{
-		"usage":           info.Usage,
-		"usage_monthly":   info.UsageMonthly,
-		"limit":           info.Limit,
-		"limit_remaining": info.LimitRemaining,
-		"is_free_tier":    info.IsFreeTier,
-		"label":           info.Label,
-	}
-	if info.RateLimit != nil {
-		resp["rate_limit"] = map[string]interface{}{
-			"requests": info.RateLimit.Requests,
-			"interval": info.RateLimit.Interval,
-		}
-	}
-	if credits != nil {
-		resp["total_credits"] = credits.TotalCredits
-		resp["total_usage"] = credits.TotalUsage
-	}
-	writeJSON(w, http.StatusOK, resp)
-}
-
 func (h *SystemHandler) Health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (h *SystemHandler) Prerequisites(w http.ResponseWriter, r *http.Request) {
-	apiKeyConfigured := h.client != nil && h.client.IsConfigured()
-
-	providerReady := apiKeyConfigured
-	activeProvider := llm.ProviderOpenRouter
+	resp := map[string]interface{}{"provider": "", "provider_ready": false}
 	if h.providers != nil {
-		activeProvider = h.providers.ActiveName()
-		if activeProvider != llm.ProviderOpenRouter {
-			providerReady = h.providers.Active().IsConfigured()
+		if p := h.providers.Active(); p != nil {
+			resp["provider"] = p.Name()
+			resp["provider_ready"] = p.IsConfigured()
+		}
+		// CLI availability so the setup wizard can offer each engine
+		for _, name := range h.providers.Names() {
+			resp[name+"_available"] = h.providers.Get(name).IsConfigured()
 		}
 	}
-
-	resp := map[string]interface{}{
-		"api_key_configured": apiKeyConfigured,
-		"provider":           activeProvider,
-		"provider_ready":     providerReady,
-	}
-
-	// CLI availability so the setup wizard can offer subscription providers
-	if h.providers != nil {
-		for _, name := range []string{llm.ProviderClaudeCode, llm.ProviderCodex} {
-			if p := h.providers.Get(name); p != nil {
-				resp[name+"_available"] = p.IsConfigured()
-			}
-		}
-	}
-
 	writeJSON(w, http.StatusOK, resp)
 }
 

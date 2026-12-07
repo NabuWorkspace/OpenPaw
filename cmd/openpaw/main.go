@@ -17,7 +17,6 @@ import (
 
 	"github.com/openpaw/openpaw/internal/agents"
 	"github.com/openpaw/openpaw/internal/auth"
-	"github.com/openpaw/openpaw/internal/backup"
 	"github.com/openpaw/openpaw/internal/config"
 	"github.com/openpaw/openpaw/internal/database"
 	"github.com/openpaw/openpaw/internal/dreaming"
@@ -26,7 +25,6 @@ import (
 	llm "github.com/openpaw/openpaw/internal/llm"
 	"github.com/openpaw/openpaw/internal/logger"
 	"github.com/openpaw/openpaw/internal/mcp"
-	"github.com/openpaw/openpaw/internal/media"
 	"github.com/openpaw/openpaw/internal/memory"
 	"github.com/openpaw/openpaw/internal/models"
 	"github.com/openpaw/openpaw/internal/netutil"
@@ -35,9 +33,6 @@ import (
 	"github.com/openpaw/openpaw/internal/scheduler"
 	"github.com/openpaw/openpaw/internal/secrets"
 	"github.com/openpaw/openpaw/internal/server"
-	"github.com/openpaw/openpaw/internal/terminal"
-	"github.com/openpaw/openpaw/internal/toolmgr"
-	"github.com/openpaw/openpaw/internal/updater"
 	ws "github.com/openpaw/openpaw/internal/websocket"
 	"github.com/openpaw/openpaw/web"
 )
@@ -61,10 +56,14 @@ func main() {
 		os.Exit(0)
 	}
 
-	// Handle update command (early exit before server startup)
-	if len(os.Args) == 2 && os.Args[1] == "update" {
-		cfg := config.Load()
-		updater.RunUpdateCommand(version, cfg.DataDir)
+	// `openpaw mcp-stdio <url>`: stdio relay so agy (stdio-only MCP) can reach
+	// OpenPaw's tools. Spawned by the agy provider, never by a person.
+	if len(os.Args) == 3 && os.Args[1] == "mcp-stdio" {
+		if err := mcp.RunStdioRelay(os.Args[2], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	// Augment PATH so CLI providers (claude, codex, openclaw, …) are
@@ -78,9 +77,6 @@ func main() {
 	handlers.AppVersion = version
 
 	cfg := config.Load()
-
-	// Non-blocking startup version check
-	go updater.StartupCheck(version, cfg.DataDir)
 
 	// Initialize database
 	db, err := database.New(cfg.DataDir)
@@ -123,40 +119,6 @@ func main() {
 	// Initialize services
 	authService := auth.NewService(jwtSecret)
 
-	// Resolve encryption key: env var > database > generate and persist (separate from JWT)
-	encKey := cfg.EncryptionKey
-	if encKey == "" {
-		var storedEncKey string
-		err := db.QueryRow("SELECT value FROM settings WHERE key = 'encryption_key'").Scan(&storedEncKey)
-		if err == nil && storedEncKey != "" {
-			encKey = storedEncKey
-		} else {
-			// For backward compatibility: if no separate key exists but JWT secret was
-			// previously used as encryption key, preserve it as the explicit encryption key
-			// to avoid breaking existing encrypted secrets.
-			var existingSecrets int
-			db.QueryRow("SELECT COUNT(*) FROM secrets").Scan(&existingSecrets)
-			if existingSecrets > 0 {
-				// Existing secrets were encrypted with JWT secret, so use it
-				encKey = jwtSecret
-				logger.Info("Migrating encryption key (preserving JWT-derived key for existing secrets)")
-			} else {
-				// Fresh installation or no secrets yet — generate a truly separate key
-				encKey, err = secrets.GenerateKey()
-				if err != nil {
-					logger.Fatal("Failed to generate encryption key: %v", err)
-				}
-				logger.Success("Generated separate encryption key")
-			}
-			// Persist so it's independent going forward
-			if _, err := db.Exec("INSERT INTO settings (id, key, value) VALUES (?, 'encryption_key', ?)",
-				"encryption-key", encKey); err != nil {
-				logger.Fatal("Failed to persist encryption key: %v", err)
-			}
-		}
-	}
-	secretsMgr := secrets.NewManager(encKey)
-
 	sched := scheduler.New(db)
 	sched.Start()
 	defer sched.Stop()
@@ -187,96 +149,37 @@ func main() {
 		logger.Error("Gateway dir initialization failed: %v", err)
 	}
 
-	// Close out builds the last process died in the middle of, before anything
-	// can read them as still running.
-	agents.ReapOrphanedWork(db)
-
-	// Tools directory
-	toolsDir := filepath.Join(cfg.DataDir, "..", "tools")
-	os.MkdirAll(toolsDir, 0755)
-
-	// Dashboards directory (for custom HTML/JS dashboards)
-	dashboardsDir := filepath.Join(cfg.DataDir, "..", "dashboards")
-	os.MkdirAll(dashboardsDir, 0755)
-
-	// Tool data directory (persistent storage for tool-generated files like TTS audio)
-	toolDataDir := filepath.Join(cfg.DataDir, "..", "tool_data")
-	os.MkdirAll(toolDataDir, 0755)
-
-	// Resolve API key: OPENROUTER_API_KEY env var > encrypted DB value
-	envAPIKey := os.Getenv("OPENROUTER_API_KEY")
-	var dbAPIKey string
-	var encryptedKey string
-	err = db.QueryRow("SELECT value FROM settings WHERE key = 'openrouter_api_key'").Scan(&encryptedKey)
-	if err == nil && encryptedKey != "" {
-		decrypted, decErr := secretsMgr.Decrypt(encryptedKey)
-		if decErr == nil {
-			dbAPIKey = decrypted
-		}
-	}
-	apiKey, _ := llm.ResolveAPIKey(envAPIKey, dbAPIKey)
-	llmClient := llm.NewClient(apiKey)
-
-	// Provider router: OpenRouter (default) + subscription CLI providers.
-	// The MCP registry exposes OpenPaw tools to CLI providers over HTTP.
+	// Engines: local subscription CLIs only. OpenPaw's own tools (memory,
+	// todos, delegation, inbox, Build) reach them over the MCP bridge.
 	mcpRegistry := mcp.NewRegistry()
 	mcpBaseURL := fmt.Sprintf("http://127.0.0.1:%d/api/v1/mcp/", cfg.Port)
-	claudeProvider := providers.NewClaudeProvider(db, mcpRegistry)
-	claudeProvider.SetMCPBaseURL(mcpBaseURL)
-	codexProvider := providers.NewCodexProvider(db, mcpRegistry)
-	codexProvider.SetMCPBaseURL(mcpBaseURL)
-
-	// CLI providers (Claude Code / Codex) do their real coding work inside the
-	// ACTIVE workspace's files dir: data/workspaces/<activeWorkspaceID>/files.
-	// Resolved per-run so it always tracks the current active workspace.
 	activeWorkspaceFilesDir := func() string {
 		return filepath.Join(cfg.DataDir, "workspaces", db.ActiveWorkspaceID(), "files")
 	}
-	claudeProvider.SetWorkspaceDirFunc(activeWorkspaceFilesDir)
-	codexProvider.SetWorkspaceDirFunc(activeWorkspaceFilesDir)
+	claudeProvider := providers.NewClaudeProvider(db, mcpRegistry)
+	codexProvider := providers.NewCodexProvider(db, mcpRegistry)
+	agyProvider := providers.NewAgyProvider(db, mcpRegistry)
+	cliProviders := []interface {
+		llm.Provider
+		SetMCPBaseURL(string)
+		SetWorkspaceDirFunc(func() string)
+	}{claudeProvider, codexProvider, agyProvider}
 
-	providerRouter := llm.NewProviderRouter(llmClient)
-	providerRouter.Register(claudeProvider)
-	providerRouter.Register(codexProvider)
-
-	// Studio's media providers. Keys are read on every call rather than
-	// captured once, so saving one in Settings takes effect without a restart.
-	// OpenRouter covers images; Replicate and fal add video and audio, which
-	// OpenRouter has no models for.
-	mediaKey := func(settingKey, envKey string) func() string {
-		return func() string {
-			if v := os.Getenv(envKey); v != "" {
-				return v
-			}
-			var encrypted string
-			if err := db.QueryRow("SELECT value FROM settings WHERE key = ?", settingKey).Scan(&encrypted); err != nil || encrypted == "" {
-				return ""
-			}
-			decrypted, err := secretsMgr.Decrypt(encrypted)
-			if err != nil {
-				return ""
-			}
-			return decrypted
-		}
+	providerRouter := llm.NewProviderRouter()
+	for _, p := range cliProviders {
+		p.SetMCPBaseURL(mcpBaseURL)
+		p.SetWorkspaceDirFunc(activeWorkspaceFilesDir)
+		providerRouter.Register(p)
 	}
-	mediaRegistry := media.NewRegistry()
-	mediaRegistry.Register(media.NewOpenRouterProvider(llmClient))
-	mediaRegistry.Register(media.NewReplicateProvider(mediaKey("replicate_api_key", "REPLICATE_API_TOKEN")))
-	mediaRegistry.Register(media.NewFalProvider(mediaKey("fal_api_key", "FAL_KEY")))
-	mediaRegistry.Register(media.NewElevenLabsProvider(mediaKey("elevenlabs_api_key", "ELEVENLABS_API_KEY")))
 
 	var savedProvider string
 	db.QueryRow("SELECT value FROM settings WHERE key = 'llm_provider'").Scan(&savedProvider)
-	if savedProvider != "" && savedProvider != llm.ProviderOpenRouter {
+	if savedProvider != "" {
 		if err := providerRouter.SetActive(savedProvider); err != nil {
-			logger.Warn("Saved LLM provider %q unknown — falling back to OpenRouter", savedProvider)
+			logger.Warn("Saved engine %q unknown — using %s", savedProvider, providerRouter.ActiveName())
 		}
 	}
-	agents.CheckProvider(providerRouter)
-
-	// Media directory
-	mediaDir := filepath.Join(cfg.DataDir, "..", "media")
-	os.MkdirAll(mediaDir, 0755)
+	go agents.CheckProvider(providerRouter) // probes run each CLI's --version; keep them off the startup path
 
 	// Create agent manager (broadcast will be wired after server creation)
 	var wsHub *ws.Hub
@@ -299,15 +202,11 @@ func main() {
 		})
 	}
 
-	agentMgr := agents.NewManager(db, toolsDir, broadcastFn, llmClient)
+	agentMgr := agents.NewManager(db, broadcastFn)
 	agentMgr.Providers = providerRouter
 	agentMgr.DataDir = cfg.DataDir
 	agentMgr.FrontendFS = frontendFS
-	// Lets the chat agent browse Studio folders and generate media itself.
-	agentMgr.MediaRegistry = mediaRegistry
-	// Lets agents read a secret's value via get_secret when a task needs the
-	// credential itself, not just its name.
-	agentMgr.SecretsMgr = secretsMgr
+	agentMgr.Build = agents.NewBuildClient()
 
 	// Wire notification function (creates notification + broadcasts)
 	notifyFn := func(in models.NotificationInput) {
@@ -320,11 +219,6 @@ func main() {
 	}
 	agentMgr.NotifyFn = notifyFn
 
-	// Create tool process manager
-	toolMgr := toolmgr.New(db, toolsDir, toolDataDir, broadcastFn, secretsMgr)
-	agentMgr.ToolMgr = toolMgr
-	agentMgr.DashboardsDir = dashboardsDir
-
 	// Create memory manager
 	memoryMgr := memory.NewManager(cfg.DataDir)
 	agentMgr.MemoryMgr = memoryMgr
@@ -335,30 +229,10 @@ func main() {
 	dreamingMgr.SetNotifyFunc(notifyFn)
 	dreamingMgr.LoadConfig()
 
-	// Create terminal manager. New sessions open in the active workspace's files
-	// directory so a terminal lands where the user's work actually is, matching
-	// the cwd the CLI agents get. Per-session cwd still overrides this.
-	terminalWorkDir, _ := os.Getwd()
-	if wsID := db.ActiveWorkspaceID(); wsID != "" {
-		wsFiles := filepath.Join(cfg.DataDir, "workspaces", wsID, "files")
-		// Created here rather than merely probed: the server's
-		// EnsureDefaultWorkspaceDir runs later during route setup, so on a first
-		// launch the directory would not exist yet and every terminal would fall
-		// back to the process working directory.
-		if err := os.MkdirAll(wsFiles, 0755); err == nil {
-			terminalWorkDir = wsFiles
-		}
-	}
-	terminalMgr := terminal.NewManager(db, terminalWorkDir)
-
 	// Create heartbeat manager (broadcast will be wired after wsHub is available)
 	heartbeatMgr := heartbeat.New(db, agentMgr, broadcastFn, cfg.DataDir)
 	heartbeatMgr.LoadConfig()
 	heartbeatMgr.ReapOrphanedExecutions()
-
-	// Create backup manager
-	backupMgr := backup.New(db, secretsMgr, cfg.DataDir, broadcastFn)
-	backupMgr.LoadConfig()
 
 	// Wire scheduler dependencies and load schedules
 	sched.SetPromptSender(agentMgr)
@@ -412,25 +286,18 @@ func main() {
 
 	// Create server
 	srv := server.New(server.Config{
-		DB:            db,
-		Auth:          authService,
-		Secrets:       secretsMgr,
-		Scheduler:     sched,
-		AgentMgr:      agentMgr,
-		ToolMgr:       toolMgr,
-		HeartbeatMgr:  heartbeatMgr,
-		BackupMgr:     backupMgr,
-		MemoryMgr:     memoryMgr,
-		DreamingMgr:   dreamingMgr,
-		TerminalMgr:   terminalMgr,
-		LLMClient:     llmClient,
-		Providers:     providerRouter,
-		MediaRegistry: mediaRegistry,
-		MCPRegistry:   mcpRegistry,
-		FrontendFS:    frontendFS,
-		ToolsDir:      toolsDir,
-		DataDir:       cfg.DataDir,
-		Port:          cfg.Port,
+		DB:           db,
+		Auth:         authService,
+		Scheduler:    sched,
+		AgentMgr:     agentMgr,
+		HeartbeatMgr: heartbeatMgr,
+		MemoryMgr:    memoryMgr,
+		DreamingMgr:  dreamingMgr,
+		Providers:    providerRouter,
+		MCPRegistry:  mcpRegistry,
+		FrontendFS:   frontendFS,
+		DataDir:      cfg.DataDir,
+		Port:         cfg.Port,
 	})
 	wsHub = srv.WSHub
 
@@ -442,9 +309,6 @@ func main() {
 
 	// Start dreaming (registers the cron only when enabled)
 	dreamingMgr.Start()
-
-	// Start backup manager
-	backupMgr.Start()
 
 	// Check if setup is needed
 	hasAdmin, err := db.HasAdminUser()
@@ -480,8 +344,9 @@ func main() {
 	// UI to say why.
 	if !hasLoopbackListener(plan.Addrs) {
 		mcpBaseURL = fmt.Sprintf("http://%s/api/v1/mcp/", addr)
-		claudeProvider.SetMCPBaseURL(mcpBaseURL)
-		codexProvider.SetMCPBaseURL(mcpBaseURL)
+		for _, p := range cliProviders {
+			p.SetMCPBaseURL(mcpBaseURL)
+		}
 		logger.Warn("Not listening on loopback — CLI engines will reach OpenPaw's tools at %s", mcpBaseURL)
 	}
 
@@ -520,19 +385,8 @@ func main() {
 		}
 	}()
 
-	// Auto-start enabled services only after OpenPaw has bound its listeners.
-	// Generated services can call back into OpenPaw during startup, so starting
-	// them before the API is reachable makes app launch depend on a race.
-	go toolMgr.Start()
-
-	restartRequested := false
-	select {
-	case <-done:
-		logger.Shutdown("Shutting down server...")
-	case <-updater.RestartCh:
-		logger.Info("Restart requested after update...")
-		restartRequested = true
-	}
+	<-done
+	logger.Shutdown("Shutting down server...")
 
 	// Shut down heartbeat manager
 	heartbeatMgr.Stop()
@@ -540,35 +394,17 @@ func main() {
 	// Shut down dreaming
 	dreamingMgr.Stop()
 
-	// Shut down backup manager
-	backupMgr.Stop()
-
-	// Shut down tool processes
-	toolMgr.Shutdown()
-
 	// Shut down agents
 	agentMgr.Shutdown()
 
 	// Close memory databases
 	memoryMgr.Close()
 
-	// Shut down terminal sessions
-	terminalMgr.Shutdown()
-
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	if err := httpServer.Shutdown(ctx); err != nil {
 		logger.Fatal("Server shutdown failed: %v", err)
-	}
-
-	if restartRequested {
-		exe, err := os.Executable()
-		if err != nil {
-			logger.Fatal("Failed to locate executable for restart: %v", err)
-		}
-		logger.Info("Restarting with new binary: %s", exe)
-		syscall.Exec(exe, os.Args, os.Environ())
 	}
 
 	logger.Bye()

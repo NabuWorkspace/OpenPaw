@@ -17,7 +17,7 @@ const (
 	FileIdentity  = "IDENTITY.md" // deprecated, kept for migration
 	FileSoul      = "SOUL.md"
 	FileUser      = "USER.md"
-	FileAgents    = "AGENTS.md"  // deprecated, renamed to RUNBOOK.md
+	FileAgents    = "AGENTS.md" // deprecated, renamed to RUNBOOK.md
 	FileRunbook   = "RUNBOOK.md"
 	FileTools     = "TOOLS.md" // deprecated, kept for migration
 	FileHeartbeat = "HEARTBEAT.md"
@@ -293,32 +293,6 @@ func AssembleSystemPrompt(dataDir, slug string) (string, error) {
 	// NOTE: Long-term memory is now injected by the memory system (internal/memory/)
 	// via agent_manager.go. The memory DB replaces memory/memory.md and daily logs.
 
-	// Skills — progressive disclosure: show only name + description
-	skillsDir := filepath.Join(dir, "skills")
-	if entries, err := os.ReadDir(skillsDir); err == nil {
-		var skillLines []string
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
-			skillPath := filepath.Join(skillsDir, entry.Name(), "SKILL.md")
-			skillContent, err := os.ReadFile(skillPath)
-			if err != nil || strings.TrimSpace(string(skillContent)) == "" {
-				continue
-			}
-			skill := BuildSkillFromFile(entry.Name(), string(skillContent))
-			desc := skill.Description
-			if desc == "" {
-				desc = "No description"
-			}
-			skillLines = append(skillLines, fmt.Sprintf("- **%s**: %s", skill.Name, desc))
-		}
-		if len(skillLines) > 0 {
-			parts = append(parts, fmt.Sprintf("## AVAILABLE SKILLS\n\n%s\n\nTo use a skill, read its full SKILL.md from: %s/<skill-name>/SKILL.md",
-				strings.Join(skillLines, "\n"), skillsDir))
-		}
-	}
-
 	// Boot instructions (last = freshest context)
 	bootContent, err := os.ReadFile(filepath.Join(dir, FileBoot))
 	if err == nil && strings.TrimSpace(string(bootContent)) != "" {
@@ -340,7 +314,7 @@ Key files you can modify:
 - HEARTBEAT.md — what you do when you wake up on your own (see below)
 - skills/*/SKILL.md — your skill definitions
 
-Prefer the ` + "`my_identity_read`" + ` / ` + "`my_identity_write`" + ` tools for the five files above — they
+Prefer the `+"`my_identity_read`"+` / `+"`my_identity_write`"+` tools for the five files above — they
 know the list and warn you about the consequences. Read/Write/Edit still work, and are
 what you need for skills.
 

@@ -1,13 +1,10 @@
 package handlers
 
 import (
-	"context"
 	"database/sql"
-	"encoding/base64"
 	"fmt"
 	"io"
 	"io/fs"
-	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,7 +16,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/openpaw/openpaw/internal/agents"
 	"github.com/openpaw/openpaw/internal/database"
-	llm "github.com/openpaw/openpaw/internal/llm"
 	"github.com/openpaw/openpaw/internal/logger"
 	"github.com/openpaw/openpaw/internal/models"
 )
@@ -27,13 +23,12 @@ import (
 type AgentRolesHandler struct {
 	db         *database.DB
 	dataDir    string
-	llmClient  *llm.Client
 	frontendFS fs.FS
 	agentMgr   *agents.Manager
 }
 
-func NewAgentRolesHandler(db *database.DB, dataDir string, llmClient *llm.Client, frontendFS fs.FS, agentMgr *agents.Manager) *AgentRolesHandler {
-	return &AgentRolesHandler{db: db, dataDir: dataDir, llmClient: llmClient, frontendFS: frontendFS, agentMgr: agentMgr}
+func NewAgentRolesHandler(db *database.DB, dataDir string, frontendFS fs.FS, agentMgr *agents.Manager) *AgentRolesHandler {
+	return &AgentRolesHandler{db: db, dataDir: dataDir, frontendFS: frontendFS, agentMgr: agentMgr}
 }
 
 var slugRegex = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
@@ -58,11 +53,7 @@ func (h *AgentRolesHandler) List(w http.ResponseWriter, r *http.Request) {
 	var args []interface{}
 	var conditions []string
 	if enabledOnly {
-		// The gateway is never filtered out. It is not an optional participant
-		// — it routes every thread and posts in its own name — and the chat
-		// resolves its avatar and name from this list. Dropped, gateway
-		// messages fall back to the stock avatar instead of the user's own.
-		conditions = append(conditions, "(enabled = 1 OR slug = 'builder')")
+		conditions = append(conditions, "enabled = 1")
 	}
 	conditions = append(conditions, "(workspace_id IS NULL OR workspace_id = ?)")
 	args = append(args, h.db.ActiveWorkspaceID())
@@ -330,9 +321,6 @@ func (h *AgentRolesHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	// Remove from all thread memberships (messages are intentionally kept)
 	h.db.Exec("DELETE FROM thread_members WHERE agent_role_slug = ?", slug)
 
-	// Remove tool access grants
-	h.db.Exec("DELETE FROM agent_tool_access WHERE agent_role_slug = ?", slug)
-
 	_, err = h.db.Exec("DELETE FROM agent_roles WHERE slug = ?", slug)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete agent role")
@@ -441,7 +429,7 @@ func (h *AgentRolesHandler) SeedPresets(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if err := agents.SeedPresetRoles(h.db, req.EnabledRoles); err != nil {
+	if err := agents.SeedPresetRoles(h.db, h.dataDir, req.EnabledRoles); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to seed agent roles")
 		return
 	}
@@ -593,251 +581,6 @@ func (h *AgentRolesHandler) GetGatewayMemory(w http.ResponseWriter, r *http.Requ
 
 // DescribeAvatar uses a vision model to analyze an avatar image and generate a visual description.
 const describeAvatarPrompt = "Describe this character's visual appearance in 2-3 sentences for use as a reference in AI image generation. Focus on species/form, colors, clothing, distinctive features, and art style. Be specific and concise."
-
-func (h *AgentRolesHandler) DescribeAvatar(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		AvatarPath string `json:"avatar_path"`
-	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-	if req.AvatarPath == "" {
-		writeError(w, http.StatusBadRequest, "avatar_path is required")
-		return
-	}
-
-	imageDataURI, err := llm.ResolveImageToBase64(h.dataDir, req.AvatarPath, h.frontendFS)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "failed to resolve avatar image: "+err.Error())
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
-	defer cancel()
-
-	// OpenRouter path: a real vision call, and the best result when available.
-	if h.llmClient != nil && h.llmClient.IsConfigured() {
-		description, err := h.llmClient.DescribeImage(ctx, "", imageDataURI, describeAvatarPrompt)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to describe avatar: "+err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"description": description})
-		return
-	}
-
-	// CLI providers (Claude Code / Codex) have no image argument, but they can
-	// read an image file from disk. Preset avatars live in the embedded frontend
-	// FS rather than on disk, so materialise whatever was resolved to a temp file
-	// and point the CLI at it.
-	if h.agentMgr == nil {
-		writeError(w, http.StatusServiceUnavailable, "no AI provider configured")
-		return
-	}
-	provider := h.agentMgr.Provider()
-	if provider == nil {
-		writeError(w, http.StatusServiceUnavailable, "no AI provider configured")
-		return
-	}
-
-	imgPath, cleanup, err := writeTempImage(imageDataURI)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to stage avatar image: "+err.Error())
-		return
-	}
-	defer cleanup()
-
-	prompt := fmt.Sprintf(
-		"Read the image file at %s and %s\n\nReply with ONLY the description — no preamble, no file path, no commentary.",
-		imgPath, describeAvatarPrompt,
-	)
-	description, _, err := provider.RunOneShot(ctx, provider.ResolveModel(h.agentMgr.GatewayModel, llm.ModelSonnet), "", prompt)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to describe avatar: "+err.Error())
-		return
-	}
-	description = strings.TrimSpace(description)
-	if description == "" {
-		writeError(w, http.StatusInternalServerError, "the provider returned an empty description")
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"description": description})
-}
-
-// writeTempImage decodes a data: URI to a temp file and returns its path plus a
-// cleanup func. A non-data URI (an http URL) is passed through unchanged with a
-// no-op cleanup.
-func writeTempImage(dataURI string) (string, func(), error) {
-	noop := func() {}
-	if !strings.HasPrefix(dataURI, "data:") {
-		return dataURI, noop, nil
-	}
-	comma := strings.Index(dataURI, ",")
-	if comma < 0 {
-		return "", noop, fmt.Errorf("malformed data URI")
-	}
-	meta, payload := dataURI[5:comma], dataURI[comma+1:]
-	if !strings.Contains(meta, ";base64") {
-		return "", noop, fmt.Errorf("unsupported data URI encoding")
-	}
-
-	ext := ".png"
-	if mimeType := strings.SplitN(meta, ";", 2)[0]; mimeType != "" {
-		if exts, err := mime.ExtensionsByType(mimeType); err == nil && len(exts) > 0 {
-			ext = exts[0]
-		}
-	}
-
-	raw, err := base64.StdEncoding.DecodeString(payload)
-	if err != nil {
-		return "", noop, fmt.Errorf("decode image: %w", err)
-	}
-	f, err := os.CreateTemp("", "openpaw-avatar-*"+ext)
-	if err != nil {
-		return "", noop, err
-	}
-	path := f.Name()
-	if _, err := f.Write(raw); err != nil {
-		f.Close()
-		os.Remove(path)
-		return "", noop, err
-	}
-	f.Close()
-	return path, func() { os.Remove(path) }, nil
-}
-
-// Tool access management
-
-func (h *AgentRolesHandler) ListTools(w http.ResponseWriter, r *http.Request) {
-	slug := chi.URLParam(r, "slug")
-
-	type agentTool struct {
-		models.Tool
-		AccessType string `json:"access_type"` // "owned" or "granted"
-	}
-
-	var tools []agentTool
-
-	// Owned tools
-	rows, err := h.db.Query(
-		"SELECT id, name, description, type, config, enabled, status, owner_agent_slug, created_at, updated_at FROM tools WHERE owner_agent_slug = ? AND deleted_at IS NULL ORDER BY created_at DESC",
-		slug,
-	)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list services")
-		return
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var t models.Tool
-		if err := rows.Scan(&t.ID, &t.Name, &t.Description, &t.Type, &t.Config, &t.Enabled, &t.Status, &t.OwnerAgentSlug, &t.CreatedAt, &t.UpdatedAt); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to scan service")
-			return
-		}
-		tools = append(tools, agentTool{Tool: t, AccessType: "owned"})
-	}
-
-	// Granted tools
-	grantRows, err := h.db.Query(
-		`SELECT t.id, t.name, t.description, t.type, t.config, t.enabled, t.status, t.owner_agent_slug, t.created_at, t.updated_at
-		 FROM tools t
-		 INNER JOIN agent_tool_access ata ON ata.tool_id = t.id
-		 WHERE ata.agent_role_slug = ? AND t.deleted_at IS NULL
-		 ORDER BY ata.granted_at DESC`,
-		slug,
-	)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list granted services")
-		return
-	}
-	defer grantRows.Close()
-
-	for grantRows.Next() {
-		var t models.Tool
-		if err := grantRows.Scan(&t.ID, &t.Name, &t.Description, &t.Type, &t.Config, &t.Enabled, &t.Status, &t.OwnerAgentSlug, &t.CreatedAt, &t.UpdatedAt); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to scan granted service")
-			return
-		}
-		tools = append(tools, agentTool{Tool: t, AccessType: "granted"})
-	}
-
-	if tools == nil {
-		tools = []agentTool{}
-	}
-	writeJSON(w, http.StatusOK, tools)
-}
-
-func (h *AgentRolesHandler) GrantToolAccess(w http.ResponseWriter, r *http.Request) {
-	slug := chi.URLParam(r, "slug")
-	toolID := chi.URLParam(r, "toolId")
-
-	id := uuid.New().String()
-	now := time.Now().UTC()
-
-	_, err := h.db.Exec(
-		"INSERT OR IGNORE INTO agent_tool_access (id, agent_role_slug, tool_id, granted_at) VALUES (?, ?, ?, ?)",
-		id, slug, toolID, now,
-	)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to grant access")
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "granted"})
-}
-
-func (h *AgentRolesHandler) RevokeToolAccess(w http.ResponseWriter, r *http.Request) {
-	slug := chi.URLParam(r, "slug")
-	toolID := chi.URLParam(r, "toolId")
-
-	result, err := h.db.Exec(
-		"DELETE FROM agent_tool_access WHERE agent_role_slug = ? AND tool_id = ?",
-		slug, toolID,
-	)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to revoke access")
-		return
-	}
-	affected, _ := result.RowsAffected()
-	if affected == 0 {
-		writeError(w, http.StatusNotFound, "access grant not found")
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "revoked"})
-}
-
-func (h *AgentRolesHandler) UpdateToolOwner(w http.ResponseWriter, r *http.Request) {
-	toolID := chi.URLParam(r, "id")
-
-	var req struct {
-		OwnerAgentSlug string `json:"owner_agent_slug"`
-	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-
-	now := time.Now().UTC()
-	result, err := h.db.Exec(
-		"UPDATE tools SET owner_agent_slug = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
-		req.OwnerAgentSlug, now, toolID,
-	)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update owner")
-		return
-	}
-	affected, _ := result.RowsAffected()
-	if affected == 0 {
-		writeError(w, http.StatusNotFound, "service not found")
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "updated", "owner_agent_slug": req.OwnerAgentSlug})
-}
 
 // clampNonNegative floors a value at zero. The heartbeat overrides treat 0 as
 // "inherit the global setting", so a negative would otherwise become an

@@ -8,22 +8,20 @@ import (
 )
 
 const (
-	ProviderOpenRouter = "openrouter"
-	ProviderClaudeCode = "claude-code"
-	ProviderCodex      = "codex"
+	ProviderClaudeCode  = "claude-code"
+	ProviderCodex       = "codex"
+	ProviderAntigravity = "agy"
 )
 
-// Provider abstracts an LLM backend. OpenRouter (the *Client) is the default;
-// CLI-based providers (Claude Code, Codex) run inference through local
-// subscription-authenticated binaries.
+// Provider abstracts a local, subscription-authenticated agent CLI
+// (Claude Code, Codex, Antigravity). There is no API-key backend.
 type Provider interface {
 	Name() string
 	IsConfigured() bool
 	RunAgentLoop(ctx context.Context, cfg AgentConfig, userMessage string) (*AgentResult, error)
 	RunOneShot(ctx context.Context, model, system, prompt string) (string, *UsageInfo, error)
 	// ResolveModel translates a stored model string (legacy short name, full
-	// OpenRouter ID, or provider-native ID) into this provider's native model
-	// argument. fallback is an OpenRouter-style model ID (e.g. llm.ModelHaiku).
+	// tier or provider-native ID) into this provider's native model argument.
 	ResolveModel(name, fallback string) string
 	ListModels(ctx context.Context) ([]ModelInfo, error)
 }
@@ -40,18 +38,6 @@ type SessionStore interface {
 	GetProviderSession(threadID, agentSlug, provider string) string
 	PutProviderSession(threadID, agentSlug, provider, sessionID string)
 	DeleteProviderSession(threadID, agentSlug, provider string)
-}
-
-// Client (OpenRouter) implements Provider.
-
-func (c *Client) Name() string { return ProviderOpenRouter }
-
-func (c *Client) ResolveModel(name, fallback string) string {
-	return ResolveModel(name, fallback)
-}
-
-func (c *Client) ListModels(ctx context.Context) ([]ModelInfo, error) {
-	return c.GetCachedModels(ctx)
 }
 
 // TierForModel maps any stored model string to a canonical cross-provider
@@ -84,38 +70,54 @@ func tierOf(name string) string {
 	return ""
 }
 
-// ProviderRouter holds all registered providers and the active selection.
-// The OpenRouter client is always reachable (image generation, balance)
-// regardless of which provider is active.
+// ProviderRouter holds all registered providers and the app-wide default.
 type ProviderRouter struct {
-	mu         sync.RWMutex
-	active     string
-	openrouter *Client
-	providers  map[string]Provider
+	mu        sync.RWMutex
+	active    string
+	providers map[string]Provider
+	order     []string
 }
 
-func NewProviderRouter(openrouter *Client) *ProviderRouter {
-	r := &ProviderRouter{
-		active:     ProviderOpenRouter,
-		openrouter: openrouter,
-		providers:  map[string]Provider{ProviderOpenRouter: openrouter},
-	}
-	return r
+func NewProviderRouter() *ProviderRouter {
+	return &ProviderRouter{active: ProviderClaudeCode, providers: map[string]Provider{}}
 }
 
 func (r *ProviderRouter) Register(p Provider) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if _, ok := r.providers[p.Name()]; !ok {
+		r.order = append(r.order, p.Name())
+	}
 	r.providers[p.Name()] = p
 }
 
+// Active returns the default provider, or the first registered one if the
+// default is unknown.
 func (r *ProviderRouter) Active() Provider {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if p, ok := r.providers[r.active]; ok {
 		return p
 	}
-	return r.openrouter
+	if len(r.order) > 0 {
+		return r.providers[r.order[0]]
+	}
+	return nil
+}
+
+// Utility returns a provider safe for stateless, tool-less helper calls
+// (titles, summaries, compaction). Antigravity is never used for these: its
+// terms forbid using the harness as a raw text-completion backend.
+func (r *ProviderRouter) Utility() Provider {
+	if p := r.Active(); p != nil && p.Name() != ProviderAntigravity && p.IsConfigured() {
+		return p
+	}
+	for _, name := range []string{ProviderClaudeCode, ProviderCodex} {
+		if p := r.Get(name); p != nil && p.IsConfigured() {
+			return p
+		}
+	}
+	return nil
 }
 
 func (r *ProviderRouter) ActiveName() string {
@@ -133,11 +135,7 @@ func (r *ProviderRouter) Get(name string) Provider {
 func (r *ProviderRouter) Names() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	names := make([]string, 0, len(r.providers))
-	for name := range r.providers {
-		names = append(names, name)
-	}
-	return names
+	return append([]string(nil), r.order...)
 }
 
 func (r *ProviderRouter) SetActive(name string) error {
@@ -150,6 +148,18 @@ func (r *ProviderRouter) SetActive(name string) error {
 	return nil
 }
 
-func (r *ProviderRouter) OpenRouter() *Client {
-	return r.openrouter
+type nestedCtxKey struct{}
+
+// WithNested marks a run started from inside another agent's turn (delegation).
+// Providers skip their concurrency semaphore for nested runs: the parent
+// already holds a slot while it waits, so making the child queue for one too
+// deadlocks once every slot is held by a delegating parent.
+func WithNested(ctx context.Context) context.Context {
+	return context.WithValue(ctx, nestedCtxKey{}, true)
+}
+
+// IsNested reports whether ctx belongs to a delegated sub-run.
+func IsNested(ctx context.Context) bool {
+	v, _ := ctx.Value(nestedCtxKey{}).(bool)
+	return v
 }

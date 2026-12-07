@@ -1,6 +1,9 @@
 package llm
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestTierForModel(t *testing.T) {
 	cases := []struct {
@@ -32,61 +35,47 @@ func TestTierForModel(t *testing.T) {
 }
 
 func TestContextWindowForModel(t *testing.T) {
-	cases := []struct {
-		model string
-		want  int
-	}{
-		// CLI tier names
-		{"haiku", 200_000},
-		{"sonnet", 200_000},
-		{"fable", 1_000_000},
-		// OpenPaw's dash-style OpenRouter IDs (static fallback, no cache)
-		{ModelHaiku, 200_000},
-		{ModelSonnet, 1_000_000},
-		{ModelOpus, 1_000_000},
-		{ModelFable, 1_000_000},
-		// Codex models
-		{"gpt-5.4-mini", 400_000},
-		{"gpt-5.4", 1_050_000},
-		{"gpt-5.5", 1_050_000},
-		// Unknown falls back to 200k
-		{"some/unknown-model", 200_000},
-		{"", 200_000},
-	}
-	for _, c := range cases {
-		if got := ContextWindowForModel(c.model); got != c.want {
-			t.Errorf("ContextWindowForModel(%q) = %d, want %d", c.model, got, c.want)
+	for model, want := range map[string]int{"haiku": 200_000, "sonnet": 200_000, "fable": 1_000_000, "unknown": 200_000, "": 200_000} {
+		if got := ContextWindowForModel(model); got != want {
+			t.Errorf("ContextWindowForModel(%q) = %d, want %d", model, got, want)
 		}
 	}
 }
 
-func TestContextWindowDottedCacheLookup(t *testing.T) {
-	// Simulate a populated OpenRouter cache keyed by the canonical dotted ID;
-	// the dash-style constant must still resolve to it.
-	globalModelCache.update([]ModelInfo{
-		{ID: "anthropic/claude-haiku-4.5", ContextLength: 123_456},
-	})
-	defer globalModelCache.update(nil)
-
-	if got := ContextWindowForModel("anthropic/claude-haiku-4-5"); got != 123_456 {
-		t.Errorf("dash→dot cache lookup = %d, want 123456", got)
-	}
+type fakeProvider struct {
+	name       string
+	configured bool
 }
 
-func TestProviderRouter(t *testing.T) {
-	client := NewClient("test-key")
-	router := NewProviderRouter(client)
+func (f fakeProvider) Name() string       { return f.name }
+func (f fakeProvider) IsConfigured() bool { return f.configured }
+func (f fakeProvider) RunAgentLoop(context.Context, AgentConfig, string) (*AgentResult, error) {
+	return nil, nil
+}
+func (f fakeProvider) RunOneShot(context.Context, string, string, string) (string, *UsageInfo, error) {
+	return "", nil, nil
+}
+func (f fakeProvider) ResolveModel(name, fallback string) string       { return name }
+func (f fakeProvider) ListModels(context.Context) ([]ModelInfo, error) { return nil, nil }
 
-	if router.ActiveName() != ProviderOpenRouter {
-		t.Fatalf("default active = %q, want openrouter", router.ActiveName())
+func TestProviderRouter(t *testing.T) {
+	r := NewProviderRouter()
+	if r.Active() != nil || r.Utility() != nil {
+		t.Fatal("empty router should have no providers")
 	}
-	if router.Active() != Provider(client) {
-		t.Fatal("default active provider should be the OpenRouter client")
-	}
-	if err := router.SetActive("nonexistent"); err == nil {
+	r.Register(fakeProvider{ProviderAntigravity, true})
+	r.Register(fakeProvider{ProviderCodex, true})
+	if err := r.SetActive("nonexistent"); err == nil {
 		t.Fatal("SetActive with unknown provider should error")
 	}
-	if router.OpenRouter() != client {
-		t.Fatal("OpenRouter() should always return the client")
+	if err := r.SetActive(ProviderAntigravity); err != nil {
+		t.Fatal(err)
+	}
+	if r.Active().Name() != ProviderAntigravity {
+		t.Fatalf("active = %q", r.Active().Name())
+	}
+	// Antigravity must never serve stateless utility calls.
+	if u := r.Utility(); u == nil || u.Name() != ProviderCodex {
+		t.Fatalf("utility = %v, want codex", u)
 	}
 }

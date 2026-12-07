@@ -2,7 +2,6 @@ package agents
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,220 +13,7 @@ import (
 	llm "github.com/openpaw/openpaw/internal/llm"
 	"github.com/openpaw/openpaw/internal/logger"
 	"github.com/openpaw/openpaw/internal/memory"
-	"github.com/openpaw/openpaw/internal/tmux"
 )
-
-func (m *Manager) GatewayAnalyze(ctx context.Context, userMessage, threadID string, history []ThreadMessage, hints *GatewayRoutingHints) (*GatewayResponse, *llm.UsageInfo, error) {
-	// Build dynamic agent list for gateway
-	workspaceID := m.threadWorkspaceID(threadID)
-	agentList := m.buildAgentList(workspaceID)
-	gatewayPrompt := GatewayRoutingPromptFor(m.GatewayName())
-
-	// Inject gateway identity (SOUL, USER, GOAL, memory)
-	gatewayIdentity := AssembleGatewayContext(m.DataDir, m.MemoryMgr)
-	if gatewayIdentity != "" {
-		gatewayPrompt = gatewayIdentity + "\n\n---\n\n" + gatewayPrompt
-	}
-
-	// Inject current date/time
-	gatewayPrompt += fmt.Sprintf("\n\n## CURRENT TIME\n%s\n", time.Now().Format("Monday, January 2, 2006 at 3:04 PM MST"))
-
-	if agentList != "" {
-		gatewayPrompt += "\nAvailable specialist agents (use \"assigned_agent\" field with the slug):\n" + agentList
-	}
-
-	// Inject available tools info so gateway knows what tools exist for routing decisions
-	if m.ToolMgr != nil {
-		toolsSection := m.buildToolsPromptSection("", workspaceID)
-		if toolsSection != "" {
-			gatewayPrompt += "\n\n## SYSTEM SERVICES (read-only info for routing decisions)\n\n" + toolsSection
-			gatewayPrompt += "\nWhen a user's request requires a service (e.g. weather data, API calls), route to an agent that can use the service — do NOT try to answer directly.\n"
-		}
-	}
-
-	// The gateway holds no studio tools itself — it routes. Without this it
-	// would answer "make me a picture of X" conversationally and nothing would
-	// ever be generated.
-	gatewayPrompt += buildStudioRoutingNote(m.MediaRegistry)
-
-	// Inject existing dashboards so gateway can match update requests
-	dashSection := m.buildDashboardsPromptSection(workspaceID)
-	if dashSection != "" {
-		gatewayPrompt += "\n\n" + dashSection
-	}
-
-	// Inject user projects so gateway can resolve project references
-	projectsSection := m.buildProjectsPromptSection(workspaceID)
-	if projectsSection != "" {
-		gatewayPrompt += "\n\n" + projectsSection
-	}
-
-	// Inject routing hints so gateway has full context
-	if hints != nil {
-		gatewayPrompt += "\n\n## ROUTING CONTEXT\n"
-		if hints.LastResponder != "" {
-			gatewayPrompt += fmt.Sprintf("- **Last responder**: `%s` (the agent who most recently replied in this thread)\n", hints.LastResponder)
-		}
-		if len(hints.MentionSlugs) > 1 {
-			gatewayPrompt += fmt.Sprintf("- **User @mentioned multiple agents**: %s\n", strings.Join(hints.MentionSlugs, ", "))
-		} else if hints.MentionSlug != "" {
-			gatewayPrompt += fmt.Sprintf("- **User @mentioned**: `%s` (the user explicitly tagged this agent)\n", hints.MentionSlug)
-		}
-		if len(hints.ThreadMembers) > 0 {
-			gatewayPrompt += fmt.Sprintf("- **Thread members**: %s (agents already participating)\n", strings.Join(hints.ThreadMembers, ", "))
-		}
-	}
-
-	// Build prompt with history context
-	var promptBuilder strings.Builder
-	promptBuilder.WriteString(gatewayPrompt)
-
-	if len(history) > 0 {
-		promptBuilder.WriteString("\n\nPrevious conversation:\n")
-		for _, msg := range history {
-			label := msg.Role
-			if msg.AgentSlug != "" {
-				label = fmt.Sprintf("assistant/%s", msg.AgentSlug)
-			}
-			promptBuilder.WriteString(fmt.Sprintf("[%s]: %s\n", label, msg.Content))
-		}
-		promptBuilder.WriteString(fmt.Sprintf("\nCurrent message:\n%s", userMessage))
-	} else {
-		promptBuilder.WriteString(fmt.Sprintf("\n\nUser message:\n%s", userMessage))
-	}
-
-	prompt := promptBuilder.String()
-
-	// Inject todo list tools into gateway
-	todoSection := buildTodoPromptSection(m.db)
-	if todoSection != "" {
-		prompt += "\n\n---\n\n" + todoSection
-	}
-
-	var outputText string
-	var usage *llm.UsageInfo
-
-	if provider := m.Provider(); provider.Name() != llm.ProviderOpenRouter {
-		// CLI providers (Claude Code / Codex): a single one-shot call with a
-		// strict JSON instruction. No tools — todo tools are an OpenRouter-loop
-		// nicety the routing decision doesn't depend on.
-		text, u, err := provider.RunOneShot(ctx,
-			provider.ResolveModel(m.GatewayModel, llm.ModelHaiku), "",
-			prompt+"\n\nRespond with ONLY a single JSON object as specified by the instructions above — no prose, no markdown fences.")
-		if err != nil {
-			return nil, nil, fmt.Errorf("gateway agent failed: %w", err)
-		}
-		outputText = text
-		usage = u
-		if usage == nil {
-			usage = &llm.UsageInfo{}
-		}
-	} else {
-		todoTools := BuildTodoToolDefs()
-		todoHandlers := MakeTodoToolHandlers(m.db, "pounce", m.broadcast)
-
-		result, err := m.client.RunAgentLoop(ctx, llm.AgentConfig{
-			Model:         llm.ResolveModel(m.GatewayModel, llm.ModelHaiku),
-			System:        "",
-			MaxTurns:      3,
-			ExtraTools:    todoTools,
-			ExtraHandlers: todoHandlers,
-			OnEvent: func(ev StreamEvent) {
-				if ev.Type == EventTextDelta && ev.Text != "" {
-					m.broadcast("gateway_thinking", map[string]interface{}{
-						"thread_id": threadID,
-						"text":      ev.Text,
-					})
-				}
-			},
-		}, prompt)
-		if err != nil {
-			return nil, nil, fmt.Errorf("gateway agent failed: %w", err)
-		}
-
-		outputText = result.Text
-		usage = &llm.UsageInfo{
-			InputTokens:  result.InputTokens,
-			OutputTokens: result.OutputTokens,
-			CostUSD:      result.TotalCostUSD,
-		}
-	}
-
-	var resp GatewayResponse
-	output := strings.TrimSpace(outputText)
-
-	jsonStart := strings.Index(output, "{")
-	jsonEnd := strings.LastIndex(output, "}")
-	if jsonStart >= 0 && jsonEnd > jsonStart {
-		output = output[jsonStart : jsonEnd+1]
-	}
-
-	if err := json.Unmarshal([]byte(output), &resp); err != nil {
-		resp = GatewayResponse{
-			Action:  "respond",
-			Message: outputText,
-		}
-	}
-
-	// Normalize AssignedAgents ↔ AssignedAgent for backward compatibility
-	if len(resp.AssignedAgents) == 0 && resp.AssignedAgent != "" {
-		resp.AssignedAgents = []string{resp.AssignedAgent}
-	}
-	if len(resp.AssignedAgents) > 0 && resp.AssignedAgent == "" {
-		resp.AssignedAgent = resp.AssignedAgents[0]
-	}
-
-	return &resp, usage, nil
-}
-
-// ProjectContext carries resolved project info from the gateway to the agent.
-type ProjectContext struct {
-	ProjectName string `json:"project_name"`
-	Directory   string `json:"directory"`
-	ToolID      string `json:"tool_id,omitempty"`
-}
-
-type GatewayResponse struct {
-	Action         string            `json:"action"`
-	Message        string            `json:"message"`
-	ThreadTitle    string            `json:"thread_title,omitempty"`
-	AssignedAgent  string            `json:"assigned_agent,omitempty"`
-	AssignedAgents []string          `json:"assigned_agents,omitempty"`
-	WorkOrder      *GatewayWorkOrder `json:"work_order,omitempty"`
-	MemoryNote     string            `json:"memory_note,omitempty"`
-	ProjectContext *ProjectContext   `json:"project_context,omitempty"`
-}
-
-type GatewayWorkOrder struct {
-	Title        string `json:"title"`
-	Description  string `json:"description"`
-	Requirements string `json:"requirements"`
-	Type         string `json:"type"`
-	ToolID       string `json:"tool_id,omitempty"`
-	DashboardID  string `json:"dashboard_id,omitempty"`
-}
-
-func (m *Manager) GatewaySummarize(ctx context.Context, workOrderID, builderOutput string) (string, error) {
-	wo, err := GetWorkOrder(m.db, workOrderID)
-	if err != nil {
-		return "", fmt.Errorf("get work order for summary: %w", err)
-	}
-
-	output := builderOutput
-	if len(output) > 20000 {
-		output = output[:10000] + "\n\n... [output truncated] ...\n\n" + output[len(output)-10000:]
-	}
-
-	prompt := fmt.Sprintf(BuildSummaryPrompt, wo.Title, wo.Type, wo.Description, output)
-
-	provider := m.Provider()
-	text, _, err := provider.RunOneShot(ctx, provider.ResolveModel(m.GatewayModel, llm.ModelHaiku), "", prompt)
-	if err != nil {
-		return "", fmt.Errorf("gateway summarize failed: %w", err)
-	}
-
-	return strings.TrimSpace(text), nil
-}
 
 // GatewayOneShot runs a single toolless completion on the gateway's model.
 //
@@ -236,7 +22,10 @@ func (m *Manager) GatewaySummarize(ctx context.Context, workOrderID, builderOutp
 // one model already configured for that kind of work instead of on whichever
 // (often far more expensive) model each individual agent happens to use.
 func (m *Manager) GatewayOneShot(ctx context.Context, system, prompt string) (string, error) {
-	provider := m.Provider()
+	provider := m.UtilityProvider()
+	if provider == nil {
+		return "", fmt.Errorf("no claude or codex CLI available for background work")
+	}
 	text, _, err := provider.RunOneShot(ctx, provider.ResolveModel(m.GatewayModel, llm.ModelHaiku), system, prompt)
 	if err != nil {
 		return "", err
@@ -379,7 +168,7 @@ func (m *Manager) buildWorkspacePromptSection(providerName, workspaceID string) 
 	}
 
 	section := fmt.Sprintf("## Workspace\nYou are working in the %q workspace.", name)
-	if providerName != llm.ProviderOpenRouter {
+	{
 		dir := filepath.Join(m.DataDir, "workspaces", id, "files")
 		section += fmt.Sprintf(" Its working directory is `%s` — this is your current working directory, so clone repos, create files, and run commands here. Files you create appear in this workspace's Directory.", dir)
 
@@ -395,9 +184,12 @@ func (m *Manager) buildWorkspacePromptSection(providerName, workspaceID string) 
 	return section
 }
 
-func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, history []ThreadMessage, userMessage, threadID, agentDir, agentRoleSlug, agentName, avatarDescription, avatarPath string) (string, *llm.UsageInfo, string, string, string, error) {
+func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, history []ThreadMessage, userMessage, threadID, agentDir, agentRoleSlug, agentName string) (string, *llm.UsageInfo, string, string, error) {
 	// A scheduled run may pin its own engine; everything else gets the active one.
 	provider := m.providerFor(ctx)
+	if provider == nil {
+		return "", nil, "", "", fmt.Errorf("no agent CLI available — install claude, codex, or agy")
+	}
 	resolvedModel := provider.ResolveModel(model, llm.ModelSonnet)
 
 	// Resolve the workspace from the thread being answered, not the global
@@ -513,7 +305,7 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 		cfg.WorkDir = agentDir
 		cfg.SandboxPaths = []string{agentDir}
 		cfg.MaxTurns = m.MaxTurns
-		if provider.Name() != llm.ProviderOpenRouter {
+		{
 			cfg.ExtraDirs = m.workspaceExtraDirs(wsID)
 			// CLI providers (Claude Code / Codex) shell out with their cwd set
 			// to the workspace files dir — resolve it from the thread's own
@@ -528,93 +320,7 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 		cfg.MaxTurns = 1
 	}
 
-	// Inject available tools into system prompt and add call_tool capability
-	if m.ToolMgr != nil {
-		toolsSection := m.buildToolsPromptSection(agentRoleSlug, wsID)
-		if toolsSection != "" {
-			cfg.System += "\n\n---\n\n" + toolsSection
-			cfg.ExtraTools = append(cfg.ExtraTools, llm.BuildCallToolDef())
-			cfg.ExtraHandlers = map[string]llm.ToolHandler{
-				"call_tool": m.makeCallToolHandler(wsID),
-			}
-
-			// Being able to call a service but not fix one made every stopped
-			// service the user's problem to go and solve on the Services page.
-			cfg.ExtraTools = append(cfg.ExtraTools, BuildServiceControlToolDefs()...)
-			for name, handler := range m.MakeServiceControlHandlers(wsID) {
-				cfg.ExtraHandlers[name] = handler
-			}
-			cfg.System += "\n\n---\n\n" + buildServiceControlPromptSection()
-		}
-	}
-
-	// tmux tools: an agent's turn ends when it replies, so "I'll check back on
-	// that build" is only true if it can hand the checking to something that
-	// outlives the turn. tmux_watch does exactly that.
-	if tmux.Available() {
-		cfg.ExtraTools = append(cfg.ExtraTools, BuildTmuxToolDefs()...)
-		if cfg.ExtraHandlers == nil {
-			cfg.ExtraHandlers = map[string]llm.ToolHandler{}
-		}
-		for name, handler := range m.MakeTmuxToolHandlers(threadID) {
-			cfg.ExtraHandlers[name] = handler
-		}
-		// Only the CLI engines can actually build — they have a real shell in
-		// the workspace. Telling an OpenRouter agent to prefer tmux would just
-		// describe a workflow it has no way to start.
-		if provider.Name() != llm.ProviderOpenRouter {
-			cfg.System += "\n\n---\n\n" + buildTmuxPromptSection()
-		}
-	}
-
-	// Seeing the work: an agent's own shell has no route to loopback, so
-	// without these it can build a page and never once look at it.
-	cfg.ExtraTools = append(cfg.ExtraTools, BuildWebToolDefs()...)
-	if cfg.ExtraHandlers == nil {
-		cfg.ExtraHandlers = map[string]llm.ToolHandler{}
-	}
-	for name, handler := range MakeWebToolHandlers(m.DataDir) {
-		cfg.ExtraHandlers[name] = handler
-	}
-	cfg.System += "\n\n---\n\n" + buildWebPromptSection()
-
-	// Canvas: show a running dev server or a built page in the preview pane
-	// beside the chat, so local work can be looked at without leaving it.
-	// Slack-style reply threads intentionally do not get canvas tools: the
-	// frontend makes Canvas and the thread panel mutually exclusive, and a
-	// child-thread canvas event has no safe main-chat surface to replace.
-	isReplyThread := false
-	if threadID != "" {
-		var parentThreadID string
-		if err := m.db.QueryRow("SELECT COALESCE(parent_thread_id, '') FROM chat_threads WHERE id = ?", threadID).Scan(&parentThreadID); err == nil {
-			isReplyThread = parentThreadID != ""
-		}
-	}
-	if threadID != "" && !isReplyThread {
-		cfg.ExtraTools = append(cfg.ExtraTools, BuildCanvasToolDefs()...)
-		if cfg.ExtraHandlers == nil {
-			cfg.ExtraHandlers = map[string]llm.ToolHandler{}
-		}
-		for name, handler := range m.MakeCanvasToolHandlers(threadID, wsID, agentRoleSlug) {
-			cfg.ExtraHandlers[name] = handler
-		}
-		cfg.System += "\n\n---\n\n" + buildCanvasPromptSection()
-	}
-
-	// Building is collaborative: the agent that gathered the spec files the work
-	// order itself. Without this an agent mid-conversation could only answer
-	// "I can't build that, ask the Gateway" — with all the context in hand.
-	if threadID != "" && m.BuildRequestFn != nil {
-		cfg.ExtraTools = append(cfg.ExtraTools, BuildRequestToolDefs()...)
-		if cfg.ExtraHandlers == nil {
-			cfg.ExtraHandlers = map[string]llm.ToolHandler{}
-		}
-		for name, handler := range m.MakeBuildRequestHandler(threadID) {
-			cfg.ExtraHandlers[name] = handler
-		}
-		cfg.System += "\n\n---\n\n" + buildRequestPromptSection()
-	}
-
+	cfg.ExtraHandlers = map[string]llm.ToolHandler{}
 	// Inject memory tools so agents can save/search memories across conversations
 	if m.MemoryMgr != nil {
 		m.MemoryMgr.EnsureMigrated(agentRoleSlug)
@@ -685,25 +391,6 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 		cfg.ExtraHandlers[name] = handler
 	}
 
-	// Secret names so an agent can answer "is that key set yet?" itself instead
-	// of asking the user to go and look, plus get_secret for the cases where it
-	// needs the value to do the work.
-	cfg.System += "\n\n---\n\n" + buildSecretsPromptSection(m.db, m.SecretsMgr)
-	cfg.ExtraTools = append(cfg.ExtraTools, BuildSecretToolDefs(m.SecretsMgr)...)
-	for name, handler := range MakeSecretToolHandlers(m.db, m.SecretsMgr, agentRoleSlug) {
-		cfg.ExtraHandlers[name] = handler
-	}
-
-	// run_with_secrets uses a credential without reading it, which is the
-	// better answer for anything that only needs the value to run. It needs
-	// tmux, since that is where the command goes.
-	if tmux.Available() {
-		cfg.ExtraTools = append(cfg.ExtraTools, BuildSecretRunToolDefs(m.SecretsMgr)...)
-		for name, handler := range m.MakeSecretRunHandler(threadID, agentRoleSlug) {
-			cfg.ExtraHandlers[name] = handler
-		}
-	}
-
 	// Inject context-document tools so agents can create/update knowledge docs
 	cfg.System += "\n\n---\n\n" + buildContextPromptSection(m.db, wsID)
 	cfg.ExtraTools = append(cfg.ExtraTools, BuildContextToolDefs()...)
@@ -711,15 +398,6 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 		cfg.ExtraHandlers = map[string]llm.ToolHandler{}
 	}
 	for name, handler := range MakeContextToolHandlers(m.db, m.DataDir, wsID, agentRoleSlug, m.broadcast) {
-		cfg.ExtraHandlers[name] = handler
-	}
-
-	// Workspace databases provide durable structured data for interactive chats
-	// and unattended schedules alike. Scope by this run's workspace rather than
-	// the globally active one so concurrent runs never cross-contaminate data.
-	cfg.System += "\n\n---\n\n" + buildDatabasesPromptSection(m.db, wsID)
-	cfg.ExtraTools = append(cfg.ExtraTools, BuildDatabaseToolDefs()...)
-	for name, handler := range MakeDatabaseToolHandlers(m.db, wsID, agentRoleSlug, m.broadcast) {
 		cfg.ExtraHandlers[name] = handler
 	}
 
@@ -732,50 +410,13 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 		cfg.ExtraHandlers[name] = handler
 	}
 
-	// Studio tools: browse the media library and generate into it. Separate
-	// from generate_image below, which is the older single-shot image path —
-	// these add folders, video and audio, and providers beyond OpenRouter.
-	if studioDefs := BuildStudioToolDefs(m.MediaRegistry); len(studioDefs) > 0 {
-		cfg.ExtraTools = append(cfg.ExtraTools, studioDefs...)
-		if cfg.ExtraHandlers == nil {
-			cfg.ExtraHandlers = map[string]llm.ToolHandler{}
-		}
-		for name, handler := range m.MakeStudioToolHandlers(threadID) {
+	if m.Build != nil {
+		cfg.System += "\n\n---\n\n" + buildBuildPromptSection()
+		cfg.ExtraTools = append(cfg.ExtraTools, BuildBuildToolDefs()...)
+		for name, handler := range MakeBuildToolHandlers(m.db, m.Build, agentRoleSlug, threadID) {
 			cfg.ExtraHandlers[name] = handler
 		}
-		cfg.System += "\n\n---\n\n" + buildStudioPromptSection(m.MediaRegistry)
 	}
-
-	// Inject image generation tool (OpenRouter with model fallback chain)
-	if m.client != nil && m.client.IsConfigured() {
-		cfg.ExtraTools = append(cfg.ExtraTools, BuildGenerateImageDef())
-		if cfg.ExtraHandlers == nil {
-			cfg.ExtraHandlers = map[string]llm.ToolHandler{}
-		}
-		cfg.ExtraHandlers["generate_image"] = m.makeGenerateImageHandler(provider.Name(), threadID)
-		imageNote := "\n\n## IMAGE GENERATION\nYou can generate images using the `generate_image` tool. It uses OpenRouter with automatic model fallback. The tool supports an `images` parameter — pass local image URLs as visual references.\n"
-		cfg.System += imageNote
-		if avatarDescription != "" || avatarPath != "" {
-			cfg.System += fmt.Sprintf("\n## YOUR VISUAL IDENTITY\nYour name is %s.", agentName)
-			if avatarDescription != "" {
-				cfg.System += " " + avatarDescription
-			}
-			if avatarPath != "" {
-				cfg.System += fmt.Sprintf("\nYour avatar image is available at: %s", avatarPath)
-				cfg.System += "\nWhen asked to create images of yourself, use the generate_image tool with your avatar URL in the images array for visual reference, combined with your description in the prompt."
-			} else if avatarDescription != "" {
-				cfg.System += "\nWhen asked to create images of yourself, incorporate this description into your image prompt."
-			}
-			cfg.System += "\n"
-		}
-	}
-
-	// Inject avatar self-update tool so agents can change their own avatar
-	cfg.ExtraTools = append(cfg.ExtraTools, BuildAvatarToolDef())
-	for name, handler := range MakeAvatarToolHandler(m.db, m.DataDir, agentRoleSlug, m.broadcast) {
-		cfg.ExtraHandlers[name] = handler
-	}
-	cfg.System += "\n\n" + buildAvatarPromptSection(m.db, agentName)
 
 	// Inject delegate_task if other agents are available for delegation
 	availableAgents := m.getAvailableAgentsForDelegation(agentRoleSlug, wsID)
@@ -788,16 +429,6 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 		cfg.System += "\n\n" + buildDelegationPromptSection(availableAgents)
 	}
 
-	// Inject reaction tools so agents can react to messages with emoji
-	cfg.ExtraTools = append(cfg.ExtraTools, BuildReactionToolDefs()...)
-	if cfg.ExtraHandlers == nil {
-		cfg.ExtraHandlers = map[string]llm.ToolHandler{}
-	}
-	for name, handler := range MakeReactionToolHandlers(m.db, agentRoleSlug, m.broadcast) {
-		cfg.ExtraHandlers[name] = handler
-	}
-	cfg.System += "\n\n" + buildReactionPromptSection()
-
 	// Enable native session resume for CLI providers (per thread + agent)
 	if threadID != "" && agentRoleSlug != "" {
 		cfg.Session = &llm.SessionKey{ThreadID: threadID, AgentSlug: agentRoleSlug}
@@ -805,7 +436,7 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 
 	result, err := provider.RunAgentLoop(ctx, cfg, userMessage)
 	if err != nil {
-		return "", nil, "", "", "", fmt.Errorf("role chat failed: %w", err)
+		return "", nil, "", "", fmt.Errorf("role chat failed: %w", err)
 	}
 
 	responseText := strings.TrimSpace(result.Text)
@@ -822,7 +453,7 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 			OutputTokens: result.OutputTokens,
 			CostUSD:      result.TotalCostUSD,
 		}
-		return responseText, usage, collector.JSON(), collector.ToolCallsJSON(), result.ImageURL, nil
+		return responseText, usage, collector.JSON(), collector.ToolCallsJSON(), nil
 	}
 
 	usage := &llm.UsageInfo{
@@ -834,7 +465,7 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 	m.db.LogAudit("system", "agent_response", "agent", "agent_role", agentRoleSlug,
 		fmt.Sprintf("%s tokens=%d+%d cost=$%.4f", agentRoleSlug, result.InputTokens, result.OutputTokens, result.TotalCostUSD))
 
-	return responseText, usage, collector.JSON(), collector.ToolCallsJSON(), result.ImageURL, nil
+	return responseText, usage, collector.JSON(), collector.ToolCallsJSON(), nil
 }
 
 // scheduledReportDirective tells the agent it is writing a report, not holding
@@ -877,12 +508,12 @@ func (m *Manager) SendScheduledPrompt(ctx context.Context, agentSlug, prompt, th
 	// creating further schedules above all — drop to read-only.
 	ctx = WithUnattended(ctx)
 
-	var systemPrompt, model, agentProvider, agentName, avatarDescription, avatarPath, remoteProvider, remoteAgentID string
+	var systemPrompt, model, agentProvider, agentName string
 	var identityInitialized bool
 	err = m.db.QueryRow(
-		"SELECT system_prompt, model, provider, identity_initialized, name, avatar_description, avatar_path, remote_provider, remote_agent_id FROM agent_roles WHERE slug = ? AND enabled = 1",
+		"SELECT system_prompt, model, provider, identity_initialized, name FROM agent_roles WHERE slug = ? AND enabled = 1",
 		agentSlug,
-	).Scan(&systemPrompt, &model, &agentProvider, &identityInitialized, &agentName, &avatarDescription, &avatarPath, &remoteProvider, &remoteAgentID)
+	).Scan(&systemPrompt, &model, &agentProvider, &identityInitialized, &agentName)
 	if err != nil {
 		return "", "", fmt.Errorf("agent role %q not found or disabled: %w", agentSlug, err)
 	}
@@ -945,15 +576,7 @@ func (m *Manager) SendScheduledPrompt(ctx context.Context, agentSlug, prompt, th
 
 	systemPrompt += scheduledReportDirective(threadID == "")
 
-	var result, widgetJSON, toolCallsJSON, imageURL string
-	var usage *llm.UsageInfo
-	var chatErr error
-	if remoteProvider == openClawProvider {
-		// Remote OpenClaw agent — proxy the turn; the remote side owns context
-		result, chatErr = m.OpenClawChat(ctx, remoteAgentID, threadID, prompt)
-	} else {
-		result, usage, widgetJSON, toolCallsJSON, imageURL, chatErr = m.RoleChat(ctx, systemPrompt, model, history, prompt, threadID, agentDir, agentSlug, agentName, avatarDescription, avatarPath)
-	}
+	result, usage, widgetJSON, toolCallsJSON, chatErr := m.RoleChat(ctx, systemPrompt, model, history, prompt, threadID, agentDir, agentSlug, agentName)
 	if chatErr != nil {
 		return "", threadID, fmt.Errorf("scheduled prompt failed: %w", chatErr)
 	}
@@ -974,9 +597,6 @@ func (m *Manager) SendScheduledPrompt(ctx context.Context, agentSlug, prompt, th
 		outputTokens = usage.OutputTokens
 	}
 	var imgPtr *string
-	if imageURL != "" {
-		imgPtr = &imageURL
-	}
 	var wdPtr *string
 	if widgetJSON != "" {
 		wdPtr = &widgetJSON
