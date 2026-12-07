@@ -10,9 +10,9 @@ import { ToolActivityPanel, StreamingToolPanel } from './ToolPanels';
 import { EmojiPicker } from './EmojiPicker';
 import { localFileSrc, splitPastedImages } from './messageDisplay';
 
-function ReactionBar({ reactions, onReact, trailing }: { reactions?: Reaction[]; onReact: (emoji: string) => void; trailing?: ReactNode }) {
+function ReactionBar({ reactions, onReact, trailing, meta, end }: { reactions?: Reaction[]; onReact: (emoji: string) => void; trailing?: ReactNode; meta?: ReactNode; end?: boolean }) {
   return (
-    <div className="flex items-center gap-1 mt-1 px-1 flex-wrap">
+    <div className={`flex items-center gap-1 mt-1 px-1 flex-wrap min-h-6 ${end ? 'justify-end' : ''}`}>
       {reactions && reactions.length > 0 && reactions.map((r) => (
         <button
           key={`${r.emoji}-${r.source}`}
@@ -28,8 +28,11 @@ function ReactionBar({ reactions, onReact, trailing }: { reactions?: Reaction[];
           {r.count > 1 && <span className="text-xs">{r.count}</span>}
         </button>
       ))}
-      <EmojiPicker onSelect={onReact} />
+      <span className="opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 transition-opacity op-touch-visible inline-flex">
+        <EmojiPicker onSelect={onReact} />
+      </span>
       {trailing}
+      {meta && <span className="flex items-center gap-2 px-1 text-[10px] text-text-3">{meta}</span>}
     </div>
   );
 }
@@ -96,7 +99,7 @@ function ThreadAction({
       className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs transition-colors active:translate-y-px ${
         count > 0
           ? 'border-accent-primary/30 bg-accent-muted text-accent-primary hover:bg-accent-primary/20'
-          : 'border-transparent text-text-3 hover:border-border-1 hover:bg-surface-2 hover:text-text-1'
+          : 'border-transparent text-text-3 hover:border-border-1 hover:bg-surface-2 hover:text-text-1 opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 transition-opacity op-touch-visible'
       }`}
     >
       {count > 0 && shownParticipants.length > 0 && (
@@ -271,7 +274,7 @@ function UserMessageBubble({ message, roles, userAvatarPath, onReact, onOpenThre
   }, [message.content]);
 
   return (
-    <div className="flex flex-col items-end md:flex-row md:justify-end gap-1 md:gap-3">
+    <div className="group/msg flex flex-col items-end md:flex-row md:justify-end gap-1 md:gap-3">
       <div className="max-w-[90%] md:max-w-[75%]">
         <div
           className="chat-bubble rounded-2xl rounded-tr-md px-4 py-2.5 text-base font-medium text-text-1 cursor-pointer"
@@ -307,10 +310,9 @@ function UserMessageBubble({ message, roles, userAvatarPath, onReact, onOpenThre
           reactions={message.reactions}
           onReact={(emoji) => onReact?.(message.id, emoji)}
           trailing={<ThreadAction message={message} roles={roles} userAvatarPath={userAvatarPath} onOpen={onOpenThread ? () => onOpenThread(message) : undefined} />}
+          meta={<time dateTime={message.created_at}>{new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>}
+          end
         />
-        <div className="flex items-center gap-2 mt-1 px-1 text-[10px] text-text-3 justify-end">
-          <span>{new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-        </div>
       </div>
     </div>
   );
@@ -331,8 +333,8 @@ function ChatSummaryBubble({ message, roles }: { message: ChatMessage; roles: Ag
       <div className="rounded-2xl border-2 border-accent-primary bg-surface-0/95 overflow-hidden">
         <div className="flex items-center gap-2 px-4 py-2 border-b-2 border-accent-primary/40 bg-black/30">
           <Minimize2 className="w-3.5 h-3.5 text-accent-primary flex-shrink-0" aria-hidden="true" />
-          <span className="text-xs font-semibold uppercase tracking-wider text-accent-primary">
-            Chat Summary
+          <span className="text-xs font-semibold text-accent-primary">
+            Chat summary
           </span>
           <span className="text-[10px] text-text-3 ml-auto">
             Earlier messages were compacted
@@ -361,7 +363,7 @@ export function MessageBubble({ message, roles, userAvatarPath, onReact, onOpenT
   const hasTools = toolCalls.length > 0;
 
   return (
-    <div className="flex flex-col md:flex-row gap-1 md:gap-3">
+    <div className="group/msg flex flex-col md:flex-row gap-1 md:gap-3">
       <div className="flex items-center gap-2 md:block">
         <AgentAvatar role={role} />
         {role && (
@@ -434,16 +436,18 @@ export function MessageBubble({ message, roles, userAvatarPath, onReact, onOpenT
               <ThreadAction message={message} roles={roles} userAvatarPath={userAvatarPath} onOpen={onOpenThread ? () => onOpenThread(message) : undefined} />
             </>
           }
-        />
-        <div className="flex items-center gap-2 mt-1 px-1 text-[10px] text-text-3">
-          <span>{new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-          {message.cost_usd > 0 && (
+          meta={
             <>
-              <span className="flex items-center gap-0.5"><DollarSign className="w-2.5 h-2.5" />{message.cost_usd.toFixed(4)}</span>
-              <span className="flex items-center gap-0.5"><Zap className="w-2.5 h-2.5" />{((message.input_tokens || 0) + (message.output_tokens || 0)).toLocaleString()} tokens</span>
+              <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
+              {message.cost_usd > 0 && (
+                <>
+                  <span className="flex items-center gap-0.5"><DollarSign className="w-2.5 h-2.5" />{message.cost_usd.toFixed(4)}</span>
+                  <span className="flex items-center gap-0.5"><Zap className="w-2.5 h-2.5" />{((message.input_tokens || 0) + (message.output_tokens || 0)).toLocaleString()} tokens</span>
+                </>
+              )}
             </>
-          )}
-        </div>
+          }
+        />
       </div>
     </div>
   );

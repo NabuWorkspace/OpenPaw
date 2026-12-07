@@ -609,23 +609,6 @@ func TestContextFileFolderIDNil(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// HeartbeatExecution (optional *time.Time)
-// ---------------------------------------------------------------------------
-
-func TestHeartbeatExecutionFinishedAtOmittedWhenNil(t *testing.T) {
-	hb := HeartbeatExecution{ID: "hb-001", Status: "running"}
-	data := mustMarshal(t, hb)
-
-	var raw map[string]interface{}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		t.Fatalf("Unmarshal to map failed: %v", err)
-	}
-	if _, ok := raw["finished_at"]; ok {
-		t.Error("finished_at should be omitted when nil")
-	}
-}
-
-// ---------------------------------------------------------------------------
 // ScheduleExecution (optional *time.Time)
 // ---------------------------------------------------------------------------
 

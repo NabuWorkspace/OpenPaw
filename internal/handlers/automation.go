@@ -7,9 +7,8 @@ import (
 	"github.com/openpaw/openpaw/internal/database"
 )
 
-// AutomationHandler exposes what the background automation (scheduled routines
-// and agent heartbeats) is doing right now, so the UI can show that the system
-// is awake and working even when the user isn't in a chat or terminal.
+// AutomationHandler exposes which scheduled routines are running right now, so
+// the UI can show the system is working even when the user isn't in a chat.
 type AutomationHandler struct {
 	db *database.DB
 }
@@ -26,14 +25,14 @@ func NewAutomationHandler(db *database.DB) *AutomationHandler {
 const staleRunAfter = 3 * time.Hour
 
 type runningAutomation struct {
-	Kind      string `json:"kind"` // "schedule" | "heartbeat"
+	Kind      string `json:"kind"` // "schedule"
 	ID        string `json:"id"`   // execution id
 	Label     string `json:"label"`
 	Detail    string `json:"detail,omitempty"`
 	StartedAt string `json:"started_at"`
 }
 
-// Active lists every schedule execution and heartbeat cycle currently in
+// Active lists every schedule execution currently in
 // flight. Read-only and identity-free by design: it reports that work is
 // happening, not how to reach it.
 func (h *AutomationHandler) Active(w http.ResponseWriter, r *http.Request) {
@@ -64,34 +63,6 @@ func (h *AutomationHandler) Active(w http.ResponseWriter, r *http.Request) {
 				ID:        id,
 				Label:     name,
 				Detail:    agent,
-				StartedAt: startedAt.UTC().Format(time.RFC3339),
-			})
-		}
-	}
-
-	if rows, err := h.db.Query(
-		`SELECT he.id, COALESCE(ar.name, he.agent_role_slug), he.started_at
-		 FROM heartbeat_executions he
-		 LEFT JOIN agent_roles ar ON ar.slug = he.agent_role_slug
-		 WHERE he.status = 'running' AND he.started_at >= ?
-		 ORDER BY he.started_at ASC`,
-		cutoff,
-	); err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var id, agent string
-			var startedAt time.Time
-			if rows.Scan(&id, &agent, &startedAt) != nil {
-				continue
-			}
-			if agent == "" {
-				agent = "Agent"
-			}
-			out = append(out, runningAutomation{
-				Kind:      "heartbeat",
-				ID:        id,
-				Label:     agent,
-				Detail:    "heartbeat",
 				StartedAt: startedAt.UTC().Format(time.RFC3339),
 			})
 		}

@@ -19,7 +19,7 @@ export function Input({ label, error, className = '', id, ...props }: InputProps
         id={inputId}
         aria-invalid={error ? true : undefined}
         aria-describedby={errorId}
-        className={`block w-full rounded-lg border border-border-1 bg-surface-2 text-text-0 px-3 py-2 text-sm placeholder:text-text-3 focus:border-accent-primary focus:ring-1 focus:ring-accent-primary transition-colors ${error ? 'border-red-500' : ''} ${className}`}
+        className={`block w-full rounded-lg border border-border-1 bg-surface-2 text-text-0 op-field px-3.5 py-2 text-sm placeholder:text-text-3 focus:ring-0 ${error ? 'border-red-500' : ''} ${className}`}
         {...props}
       />
       {error && <p id={errorId} className="text-xs text-red-400" role="alert">{error}</p>}
@@ -43,7 +43,7 @@ export function Select({ label, options, className = '', id, ...props }: SelectP
       )}
       <select
         id={selectId}
-        className={`block w-full rounded-lg border border-border-1 bg-surface-2 text-text-0 px-3 py-2 text-sm focus:border-accent-primary focus:ring-1 focus:ring-accent-primary transition-colors ${className}`}
+        className={`block w-full rounded-lg border border-border-1 bg-surface-2 text-text-0 op-field pl-3.5 pr-9 py-2 text-sm focus:ring-0 ${className}`}
         {...props}
       >
         {options.map(opt => (
@@ -69,7 +69,7 @@ export function Textarea({ label, className = '', id, ...props }: TextareaProps)
       )}
       <textarea
         id={textareaId}
-        className={`block w-full rounded-lg border border-border-1 bg-surface-2 text-text-0 px-3 py-2 text-sm placeholder:text-text-3 focus:border-accent-primary focus:ring-1 focus:ring-accent-primary transition-colors ${className}`}
+        className={`block w-full rounded-lg border border-border-1 bg-surface-2 text-text-0 leading-relaxed op-field px-3.5 py-2 text-sm placeholder:text-text-3 focus:ring-0 ${className}`}
         {...props}
       />
     </div>

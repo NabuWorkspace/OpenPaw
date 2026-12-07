@@ -16,15 +16,6 @@ const maxConcurrentAgents = 5
 
 type BroadcastFunc func(msgType string, payload interface{})
 
-// MemoryManager is the interface for the per-agent memory system (avoids circular imports).
-type MemoryManager interface {
-	SaveNote(slug, note, source string) error
-	EnsureMigrated(slug string)
-	BuildMemoryPromptSection(slug string) string
-	MakeMemoryHandlers(slug string) map[string]llm.ToolHandler
-	Close()
-}
-
 // StreamState tracks the live streaming output of an active agent for a thread.
 type StreamState struct {
 	mu        sync.Mutex   `json:"-"`
@@ -57,7 +48,6 @@ type Manager struct {
 	AutoCompactEnabled   bool
 	AutoCompactThreshold int // percentage (0-100), default 85
 	ContextLimitOverride int // 0 = use model default
-	MemoryMgr            MemoryManager
 	FrontendFS           fs.FS
 	NotifyFn             func(models.NotificationInput)
 	// Scheduler backs the schedule_* tools, so an agent can set up a recurring

@@ -770,7 +770,16 @@ func (h *WorkspacesHandler) SearchFiles(w http.ResponseWriter, r *http.Request) 
 // Writes an error response and returns ok=false on failure.
 func (h *WorkspacesHandler) resolveBrowsePath(w http.ResponseWriter, workspaceID, dirID, rel string) (string, bool) {
 	var base string
-	if dirID == "" {
+	if slug, ok := strings.CutPrefix(dirID, "agent:"); ok {
+		// An agent's own folder (SOUL, RUNBOOK, its notes): shared across
+		// workspaces, addressed by slug.
+		var exists int
+		if h.db.QueryRow("SELECT 1 FROM agent_roles WHERE slug = ?", slug).Scan(&exists) != nil {
+			writeError(w, http.StatusNotFound, "agent not found")
+			return "", false
+		}
+		base = filepath.Join(h.dataDir, "agents", slug)
+	} else if dirID == "" {
 		base = h.filesDir(workspaceID)
 	} else {
 		if err := h.db.QueryRow(
@@ -914,6 +923,7 @@ type workspaceDirectory struct {
 	ID      string     `json:"id"`
 	Path    string     `json:"path"`
 	Label   string     `json:"label"`
+	Agent   string     `json:"agent,omitempty"` // slug when this is an agent's own folder
 	Missing bool       `json:"missing,omitempty"`
 	Files   []fileNode `json:"files"`
 }
@@ -1044,6 +1054,7 @@ func (h *WorkspacesHandler) ListDirectories(w http.ResponseWriter, r *http.Reque
 		}
 		dirs = append(dirs, d)
 	}
+	dirs = append(dirs, h.agentFolders()...)
 
 	writeJSON(w, http.StatusOK, dirs)
 }
@@ -1074,4 +1085,28 @@ func (h *WorkspacesHandler) RemoveDirectory(w http.ResponseWriter, r *http.Reque
 	h.db.LogAudit(userID, "workspace_directory_removed", "workspace", "workspace_directory", dirID, path)
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// agentFolders lists each enabled agent's own folder, so the user can see what
+// every agent keeps for its job next to the shared Team folder.
+func (h *WorkspacesHandler) agentFolders() []workspaceDirectory {
+	rows, err := h.db.Query("SELECT slug, name FROM agent_roles WHERE enabled = 1 ORDER BY sort_order, name")
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []workspaceDirectory
+	for rows.Next() {
+		var slug, name string
+		if rows.Scan(&slug, &name) != nil {
+			continue
+		}
+		path := filepath.Join(h.dataDir, "agents", slug)
+		files, err := listDirLevel(path, "")
+		if err != nil {
+			files = []fileNode{}
+		}
+		out = append(out, workspaceDirectory{ID: "agent:" + slug, Path: path, Label: name, Agent: slug, Files: files})
+	}
+	return out
 }

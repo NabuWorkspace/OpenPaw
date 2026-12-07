@@ -82,7 +82,7 @@ export function ProviderSwitcher({ onChanged }: { onChanged?: () => void }) {
           role="menu"
           className="absolute bottom-full left-0 mb-1.5 w-64 rounded-xl border border-border-0 bg-surface-1 shadow-2xl py-1 z-50"
         >
-          <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-text-3">
+          <p className="px-3 py-1 text-xs font-semibold text-text-2">
             Engine
           </p>
           {names.map(name => {

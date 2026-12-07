@@ -376,6 +376,7 @@ func (p *AgyProvider) runOnce(ctx context.Context, cfg llm.AgentConfig, userMess
 	}
 
 	mcpServers := []interface{}{}
+	var mcpSession *mcp.Session
 	if len(cfg.ExtraHandlers) > 0 && p.registry != nil && p.mcpBaseURL != "" {
 		if exe, err := os.Executable(); err == nil {
 			session := p.registry.Create(&mcp.Session{
@@ -386,6 +387,7 @@ func (p *AgyProvider) runOnce(ctx context.Context, cfg llm.AgentConfig, userMess
 				Handlers:  cfg.ExtraHandlers,
 			})
 			defer p.registry.Release(session.Token)
+			mcpSession = session
 			mcpServers = append(mcpServers, map[string]interface{}{
 				"name": "openpaw", "command": exe, "args": []string{"mcp-stdio", p.mcpBaseURL + session.Token}, "env": []interface{}{},
 			})
@@ -450,6 +452,9 @@ func (p *AgyProvider) runOnce(ctx context.Context, cfg llm.AgentConfig, userMess
 	}
 	if done.Usage != nil {
 		result.InputTokens, result.OutputTokens = done.Usage.InputTokens, done.Usage.OutputTokens
+	}
+	if mcpSession != nil {
+		result.ImageURL = mcpSession.ImageURL()
 	}
 	emit(llm.StreamEvent{Type: llm.EventResult, Result: result.Text, Usage: &llm.ClaudeUsage{
 		InputTokens: int(result.InputTokens), OutputTokens: int(result.OutputTokens),

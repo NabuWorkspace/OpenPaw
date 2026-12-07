@@ -20,9 +20,23 @@ test.describe('Agents page', () => {
   test('Chief edit page shows details and identity tabs', async ({ page }) => {
     await page.goto('/agents/chief');
     await page.waitForLoadState('networkidle');
-    await expect(page.getByText('Edit Agent')).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByText('Starter agent')).toBeVisible({ timeout: 8_000 });
     await expect(page.getByLabel('Name')).toHaveValue('Chief');
-    await expect(page.getByRole('button', { name: 'Soul', exact: true })).toBeVisible();
+    for (const tab of ['About', 'Soul', 'Runbook', 'Boot']) {
+      await expect(page.getByRole('tab', { name: tab, exact: true })).toBeVisible();
+    }
+    for (const gone of ['Memory', 'User', 'Heartbeat']) {
+      await expect(page.getByRole('tab', { name: gone, exact: true })).toHaveCount(0);
+    }
+    await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+    await expect(page.getByRole('button', { name: "Open this agent's folder" })).toBeVisible();
+  });
+
+  test("Open this agent's folder goes to the Files page", async ({ page }) => {
+    await page.goto('/agents/chief');
+    await page.waitForLoadState('networkidle');
+    await page.getByRole('button', { name: "Open this agent's folder" }).click();
+    await expect(page).toHaveURL(/\/files\?dir=agent%3Achief/);
   });
 });
 
@@ -141,33 +155,22 @@ test.describe('Settings page', () => {
   });
 });
 
-test.describe('Context page', () => {
-  test('loads successfully', async ({ page }) => {
-    await page.goto('/knowledge-base');
+test.describe('Files page', () => {
+  test("shows Team folder and each agent's folder", async ({ page }) => {
+    await page.goto('/files');
     await page.waitForLoadState('networkidle');
-    await expect(page.getByText('Context').first()).toBeVisible();
-  });
-});
-
-test.describe('Heartbeat page', () => {
-  test('loads successfully', async ({ page }) => {
-    await page.goto('/heartbeat');
-    await page.waitForLoadState('networkidle');
-    await expect(page.getByText('Heartbeat').first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Files' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Team folder' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
+    // Each enabled agent's own folder is listed.
+    // "Attached folders" only renders once a folder is attached, so a fresh install has none.
+    for (const name of ['Chief', 'Scout', 'Critic', 'Foreman']) {
+      await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+    }
   });
 });
 
 test.describe('Empty states', () => {
-  test('heartbeat shows empty execution state', async ({ page }) => {
-    await page.goto('/heartbeat');
-    await page.waitForLoadState('networkidle');
-    // Should show "No executions yet" or "No agents" empty state (role="status")
-    const emptyState = page.getByRole('status');
-    if (await emptyState.count() > 0) {
-      await expect(emptyState.first()).toBeVisible();
-    }
-  });
-
   test('notification bell shows empty state', async ({ page }) => {
     await page.goto('/chat');
     await page.waitForLoadState('networkidle');
@@ -206,7 +209,7 @@ test.describe('Console errors', () => {
       if (msg.type() === 'error') errors.push(msg.text());
     });
 
-    const routes = ['/chat', '/inbox', '/knowledge-base', '/todo-lists', '/agents', '/scheduler', '/heartbeat', '/logs', '/settings'];
+    const routes = ['/chat', '/inbox', '/files', '/todo-lists', '/agents', '/scheduler', '/logs', '/settings'];
     for (const route of routes) {
       await page.goto(route);
       await page.waitForLoadState('networkidle');

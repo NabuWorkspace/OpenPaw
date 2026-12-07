@@ -26,5 +26,5 @@ export function splitPastedImages(content: string): {
 
 /** Local absolute paths are served through the guarded OpenClaw file route. */
 export function localFileSrc(path: string) {
-  return `/api/v1/openclaw/file?path=${encodeURIComponent(path)}`;
+  return `/api/v1/local-image?path=${encodeURIComponent(path)}`;
 }

@@ -401,87 +401,49 @@ test.describe('API endpoints', () => {
     expect(res.ok).toBeTruthy();
   });
 
-  // --- Heartbeat API ---
+  // --- Agent connections ---
 
-  test('GET /api/v1/heartbeat/config returns config', async ({ baseURL }) => {
-    const res = await fetch(`${baseURL}/api/v1/heartbeat/config`, { headers: authHeaders() });
+  test('GET /api/v1/agent-roles/chief/connections returns selected array', async ({ baseURL }) => {
+    const res = await fetch(`${baseURL}/api/v1/agent-roles/chief/connections`, { headers: authHeaders() });
     expect(res.ok).toBeTruthy();
     const body = await res.json();
-    expect(typeof body).toBe('object');
+    expect(Array.isArray(body.selected)).toBeTruthy();
+    expect(Array.isArray(body.available)).toBeTruthy();
+    expect(typeof body.engine_manages_own).toBe('boolean');
   });
 
-  test('PUT /api/v1/heartbeat/config updates config', async ({ baseURL }) => {
-    // Get current config first to restore after
-    const getRes = await fetch(`${baseURL}/api/v1/heartbeat/config`, { headers: authHeaders() });
-    const original = await getRes.json();
-
-    const res = await fetch(`${baseURL}/api/v1/heartbeat/config`, {
-      method: 'PUT',
-      headers: postHeaders(),
-      body: JSON.stringify({ heartbeat_enabled: 'false' }),
-    });
-    expect(res.ok).toBeTruthy();
-
-    // Restore original
-    await fetch(`${baseURL}/api/v1/heartbeat/config`, {
-      method: 'PUT',
-      headers: postHeaders(),
-      body: JSON.stringify(original),
-    });
+  test('PUT /api/v1/agent-roles/chief/connections round-trips', async ({ baseURL }) => {
+    const url = `${baseURL}/api/v1/agent-roles/chief/connections`;
+    const original = (await (await fetch(url, { headers: authHeaders() })).json()).selected;
+    try {
+      const put = await fetch(url, {
+        method: 'PUT',
+        headers: postHeaders(),
+        body: JSON.stringify({ selected: ['e2e-conn-a', 'e2e-conn-b'] }),
+      });
+      expect(put.ok).toBeTruthy();
+      const after = await (await fetch(url, { headers: authHeaders() })).json();
+      expect([...after.selected].sort()).toEqual(['e2e-conn-a', 'e2e-conn-b']);
+    } finally {
+      await fetch(url, { method: 'PUT', headers: postHeaders(), body: JSON.stringify({ selected: original }) });
+    }
   });
 
-  test('GET /api/v1/heartbeat/history returns paginated results', async ({ baseURL }) => {
-    const res = await fetch(`${baseURL}/api/v1/heartbeat/history?limit=10`, { headers: authHeaders() });
-    expect(res.ok).toBeTruthy();
-    const body = await res.json();
-    expect(body.items).toBeDefined();
-    expect(typeof body.total).toBe('number');
-  });
+  // --- Agent folders ---
 
-  test('POST /api/v1/heartbeat/run-now responds', async ({ baseURL }) => {
-    // May return error if no agents configured, just verify it doesn't 500
-    const res = await fetch(`${baseURL}/api/v1/heartbeat/run-now`, {
-      method: 'POST',
-      headers: postHeaders(),
-    });
-    expect(res.status).toBeLessThan(500);
-  });
+  test('workspace directories include agent folders and browse lists chief\'s folder', async ({ baseURL }) => {
+    const ws = await (await fetch(`${baseURL}/api/v1/workspaces/active`, { headers: authHeaders() })).json();
+    const dirsRes = await fetch(`${baseURL}/api/v1/workspaces/${ws.id}/directories`, { headers: authHeaders() });
+    expect(dirsRes.ok).toBeTruthy();
+    const dirs = await dirsRes.json();
+    expect(dirs.some((d: { id: string; agent?: string }) => d.id === 'agent:chief' && d.agent === 'chief')).toBeTruthy();
 
-  // --- Context API ---
+    const browse = await fetch(`${baseURL}/api/v1/workspaces/${ws.id}/browse?dir=agent:chief&path=`, { headers: authHeaders() });
+    expect(browse.ok).toBeTruthy();
+    const names = (await browse.json()).files.map((f: { name: string }) => f.name);
+    for (const f of ['SOUL.md', 'RUNBOOK.md', 'BOOT.md']) expect(names).toContain(f);
 
-  test('GET /api/v1/context/about-you returns content', async ({ baseURL }) => {
-    const res = await fetch(`${baseURL}/api/v1/context/about-you`, { headers: authHeaders() });
-    expect(res.ok).toBeTruthy();
-  });
-
-  test('PUT /api/v1/context/about-you updates content', async ({ baseURL }) => {
-    const res = await fetch(`${baseURL}/api/v1/context/about-you`, {
-      method: 'PUT',
-      headers: postHeaders(),
-      body: JSON.stringify({ content: 'API test about content' }),
-    });
-    expect(res.ok).toBeTruthy();
-  });
-
-  test('POST /api/v1/context/folders creates and DELETE removes', async ({ baseURL }) => {
-    const createRes = await fetch(`${baseURL}/api/v1/context/folders`, {
-      method: 'POST',
-      headers: postHeaders(),
-      body: JSON.stringify({ name: 'API Test Folder' }),
-    });
-    expect(createRes.ok).toBeTruthy();
-    const folder = await createRes.json();
-    expect(folder.id).toBeDefined();
-
-    const delRes = await fetch(`${baseURL}/api/v1/context/folders/${folder.id}`, {
-      method: 'DELETE',
-      headers: postHeaders(),
-    });
-    expect(delRes.ok).toBeTruthy();
-  });
-
-  test('GET /api/v1/context/tree returns tree structure', async ({ baseURL }) => {
-    const res = await fetch(`${baseURL}/api/v1/context/tree`, { headers: authHeaders() });
-    expect(res.ok).toBeTruthy();
+    const missing = await fetch(`${baseURL}/api/v1/workspaces/${ws.id}/browse?dir=agent:nope&path=`, { headers: authHeaders() });
+    expect(missing.status).toBe(404);
   });
 });

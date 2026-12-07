@@ -2,7 +2,9 @@
 
 ## Architecture & Build Pipeline
 
-OpenPaw is a **single-binary Go application** with an embedded React frontend: a chief-of-staff team of agents (Chief, Scout, Critic) that sits beside Build. Coding goes to Build via `build_dispatch`. OpenPaw never grows its own coding, terminal, tool-builder or dashboard features.
+OpenPaw is a **single-binary Go application** with an embedded React frontend: a chief-of-staff team of agents (Chief, Scout, Critic, Foreman) that sits beside Build. Coding goes to Build via `build_dispatch`. OpenPaw never grows its own coding, terminal, tool-builder or dashboard features.
+
+**Brain rule:** OpenPaw keeps no memory or knowledge store of its own. Agents reach the user's MCP servers (Brain, shipd, farmwork...) through per-agent Connections read from `~/.claude.json` at run time (`internal/providers/usermcp.go`, `internal/agents/connections.go`); only Chief in a live chat may write to the Brain. Each agent's own expertise lives in its folder (`SOUL.md`, `RUNBOOK.md`); shared work goes in the workspace Team folder.
 
 **agy rule:** reach Antigravity only via `agy acp` agent turns. Never call it for one-shot utility work, never read its OAuth tokens, never spoof clientInfo. Utility calls go to `ProviderRouter.Utility()` (claude-code → codex).
 

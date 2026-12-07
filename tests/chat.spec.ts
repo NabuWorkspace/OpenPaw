@@ -6,7 +6,7 @@ test.describe('Chat', () => {
     await page.evaluate(() => localStorage.removeItem('openpaw_active_thread'));
     await page.goto('/chat');
     await page.waitForLoadState('networkidle');
-    await expect(page.getByText('No chat selected')).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByText(/start your first chat|pick up a chat/i)).toBeVisible({ timeout: 5_000 });
   });
 
   test('can create a new chat', async ({ page }) => {

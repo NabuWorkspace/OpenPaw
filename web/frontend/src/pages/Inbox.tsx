@@ -23,10 +23,7 @@ import {
   Mail,
   MailOpen,
   AlertTriangle,
-  BrainCircuit,
   Clock,
-  Heart,
-  RefreshCw,
   ArrowLeft,
   CheckCheck,
   ChevronDown,
@@ -52,8 +49,7 @@ const FOLDERS: { key: Folder; label: string; icon: typeof InboxIcon }[] = [
 const SOURCES: { key: string; label: string; icon: typeof Clock | null }[] = [
   { key: '', label: 'Everything', icon: null },
   { key: 'schedule', label: 'Scheduled', icon: Clock },
-  { key: 'heartbeat', label: 'Heartbeat', icon: Heart },
-  { key: 'dream', label: 'Dreaming', icon: BrainCircuit },
+  { key: 'agent', label: 'From agents', icon: MessageSquare },
 ];
 
 function timeAgo(dateStr: string): string {
@@ -265,15 +261,6 @@ export function Inbox() {
                 <span className="hidden sm:inline">Mark all read</span>
               </Button>
             )}
-            <Button
-              variant="secondary"
-              size="sm"
-              icon={<RefreshCw className="w-4 h-4" />}
-              onClick={load}
-              aria-label="Refresh"
-            >
-              <span className="hidden sm:inline">Refresh</span>
-            </Button>
           </div>
         }
       />
@@ -312,10 +299,10 @@ export function Inbox() {
                     setSource(s.key);
                     clearSelection();
                   }}
-                  className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] transition-colors cursor-pointer ${
+                  className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-xs transition-colors cursor-pointer ${
                     source === s.key
-                      ? 'bg-surface-3 text-text-1'
-                      : 'text-text-3 hover:text-text-1 hover:bg-surface-2'
+                      ? 'bg-surface-3 text-text-0'
+                      : 'text-text-2 hover:text-text-1 hover:bg-surface-2'
                   }`}
                 >
                   {s.icon && <s.icon className="w-3 h-3" aria-hidden="true" />}
@@ -338,7 +325,7 @@ export function Inbox() {
                   description={
                     folder === 'archived'
                       ? 'Reports you archive are kept here.'
-                      : 'Scheduled runs, heartbeat activity, and dreaming reports appear here.'
+                      : 'Reports from scheduled runs and your agents land here.'
                   }
                 />
               </div>
@@ -475,7 +462,7 @@ function RequestBlock({ prompt }: { prompt: string }) {
 
   return (
     <div className="mb-6 rounded-xl border border-border-0 bg-surface-1/60 px-4 py-3">
-      <p className="text-[10px] font-semibold uppercase tracking-wider text-text-3 mb-1.5">
+      <p className="text-xs font-semibold text-text-2 mb-1.5">
         The request
       </p>
       <p
@@ -552,8 +539,8 @@ function ReadingPane({
             </h2>
             <p className="text-xs text-text-2 mt-0.5">
               <span className="text-text-1">{sender.name}</span>
-              {report.source_type && <span className="text-text-3"> · {report.source_type}</span>}
-              <span className="text-text-3"> · {fullTime(report.created_at)}</span>
+              {report.source_type === 'schedule' && <span> · Scheduled run</span>}
+              <span> · {fullTime(report.created_at)}</span>
             </p>
           </div>
         </div>

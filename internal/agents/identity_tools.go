@@ -35,9 +35,7 @@ type identityFileDoc struct {
 var identityFileDocs = []identityFileDoc{
 	{FileSoul, "Your personality and core identity — who you are and how you speak. Part of your system prompt on every message."},
 	{FileRunbook, "Your operational playbook: session rules, response style, lessons learned, process notes. This is the one you should be evolving as you learn what works."},
-	{FileUser, "What you know about the user's preferences and working style."},
 	{FileBoot, "What you do at the start of a new session."},
-	{FileHeartbeat, "What you do when you wake up on your own, with nobody present. IMPORTANT: if this file is empty your heartbeat does nothing — every wake-up is skipped, however the heartbeat setting is configured."},
 }
 
 func identityFilePurpose(name string) string {
@@ -97,8 +95,8 @@ func BuildIdentityToolDefs() []llm.ToolDef {
 	return []llm.ToolDef{
 		{Type: "function", Function: llm.FunctionDef{
 			Name: "my_identity_list",
-			Description: "List your own identity files — SOUL, RUNBOOK, USER, BOOT and HEARTBEAT — with what each one is for and whether it currently has anything in it. " +
-				"Use this when the user asks what defines you, what you do on a heartbeat, or asks you to change how you behave.",
+			Description: "List your own identity files (SOUL, RUNBOOK, BOOT) with what each one is for and whether it has anything in it. " +
+				"Use this when the user asks what defines you or asks you to change how you behave.",
 			Parameters: noParams,
 		}},
 		{Type: "function", Function: llm.FunctionDef{
@@ -109,7 +107,7 @@ func BuildIdentityToolDefs() []llm.ToolDef {
 		{Type: "function", Function: llm.FunctionDef{
 			Name: "my_identity_write",
 			Description: "Write one of your own identity files. This is how you change your own behaviour — your personality (SOUL), your working rules and lessons (RUNBOOK), " +
-				"your startup routine (BOOT), or what you do when you wake up on your own (HEARTBEAT). Show the user what you intend to write and get agreement before writing it.",
+				"or your startup routine (BOOT). Show the user what you intend to write and get agreement before writing it.",
 			Parameters: writeParams,
 		}},
 	}
@@ -175,15 +173,6 @@ func (m *Manager) handleIdentityList(selfSlug string) llm.ToolHandler {
 		result := map[string]interface{}{
 			"files": states,
 			"note":  "Changes to these take effect from your NEXT message — the prompt for this one was already assembled.",
-		}
-		// The heartbeat is the one place where an empty file silently disables a
-		// feature the user believes they switched on, so it is called out rather
-		// than left for the agent to infer from a byte count.
-		for _, s := range states {
-			if s.Name == FileHeartbeat && s.Empty {
-				result["heartbeat_warning"] = "Your HEARTBEAT.md is empty, so every heartbeat is skipped even if the setting is on. " +
-					"Write instructions into it to make your heartbeat do anything."
-			}
 		}
 		out, _ := json.Marshal(result)
 		return llm.ToolResult{Output: string(out)}
@@ -275,23 +264,6 @@ func (m *Manager) handleIdentityWrite(selfSlug string) llm.ToolHandler {
 			"applies":       "from your next message — the prompt for this one was already assembled",
 		}
 
-		// Writing HEARTBEAT.md is half of making a heartbeat work; the setting is
-		// the other half, and an agent that reports only its half leaves the user
-		// believing something is running when it is not.
-		if params.File == FileHeartbeat {
-			var enabled bool
-			m.db.QueryRow("SELECT heartbeat_enabled FROM agent_roles WHERE slug = ?", selfSlug).Scan(&enabled)
-			switch {
-			case strings.TrimSpace(content) == "":
-				result["heartbeat_warning"] = "This file is now empty, so your heartbeat will skip every wake-up."
-			case !enabled:
-				result["heartbeat_warning"] = "Your heartbeat instructions are saved, but your heartbeat setting is OFF so nothing will run. " +
-					"Use my_settings_update with heartbeat_enabled=true, and check my_settings_get to confirm the app-wide heartbeat is on too."
-			default:
-				result["heartbeat_note"] = "Your heartbeat is on and now has instructions. Check my_settings_get to confirm the app-wide heartbeat is also on."
-			}
-		}
-
 		out, _ := json.Marshal(result)
 		return llm.ToolResult{Output: string(out)}
 	}
@@ -307,13 +279,10 @@ func buildIdentityPromptSection() string {
 	for _, d := range identityFileDocs {
 		fmt.Fprintf(&b, "- **%s** — %s\n", d.Name, d.Purpose)
 	}
-	b.WriteString("\nWhen the user asks you to change how you behave — your tone, your rules, what you do on startup, " +
-		"what you check when you wake up — edit the relevant file rather than agreeing and carrying on unchanged.\n\n")
+	b.WriteString("\nWhen the user asks you to change how you behave (your tone, your rules, what you do on startup), " +
+		"edit the relevant file rather than agreeing and carrying on unchanged.\n\n")
 	b.WriteString("- Read before you write. `my_identity_write` in replace mode overwrites everything.\n")
 	b.WriteString("- Show the user what you are about to write, and get agreement first. These change who you are.\n")
 	b.WriteString("- Changes apply from your **next** message, not this one.\n")
-	b.WriteString("- Your heartbeat needs BOTH instructions in HEARTBEAT.md and the setting switched on. " +
-		"Empty file means every wake-up is skipped, no matter what the setting says — so when the user asks you to " +
-		"start checking in, do both halves and confirm both.\n")
 	return b.String()
 }

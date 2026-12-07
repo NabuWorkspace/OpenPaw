@@ -413,7 +413,7 @@ func (h *SetupHandler) Init(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Select a subscription CLI provider if requested (alternative to an API key)
+	// Use the engine picked during setup
 	if req.Provider != "" && h.providers != nil {
 		if p := h.providers.Get(req.Provider); p != nil && p.IsConfigured() {
 			h.providers.SetActive(req.Provider)
@@ -502,7 +502,11 @@ func (h *SetupHandler) Personalize(w http.ResponseWriter, r *http.Request) {
 	os.MkdirAll(dir, 0755)
 	goal := strings.TrimSpace(req.Goal)
 	if goal != "" {
-		os.WriteFile(filepath.Join(dir, agents.FileUser), []byte("## What I want from my staff\n\n"+goal+"\n"), 0644)
+		// RUNBOOK.md is in the chief's prompt on every message.
+		if f, err := os.OpenFile(filepath.Join(dir, agents.FileRunbook), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); err == nil {
+			f.WriteString("\n\n## What the user wants from the staff\n\n" + goal + "\n")
+			f.Close()
+		}
 	}
 
 	// The seeded SOUL.md is hand-written and name-agnostic, so keep it; an

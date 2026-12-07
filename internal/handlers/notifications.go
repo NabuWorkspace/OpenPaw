@@ -50,7 +50,7 @@ func scanNotification(s rowScanner, n *models.Notification) error {
 // List returns notifications newest-first.
 //
 // Defaults match the bell dropdown: unarchived only, capped at 100. The Inbox
-// passes explicit filters — ?unread=true, ?source_type=schedule|heartbeat,
+// passes explicit filters — ?unread=true, ?source_type=schedule|agent,
 // ?archived=true to read the archive instead of the live list, and ?limit= for
 // a deeper page than the bell needs.
 func (h *NotificationsHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -198,8 +198,8 @@ func (h *NotificationsHandler) DismissAll(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]string{"status": "all_dismissed"})
 }
 
-// CreateNotification inserts a notification. Used by the scheduler and the
-// heartbeat system to file a report into the Inbox.
+// CreateNotification inserts a notification. Used by the scheduler and
+// agents to file a report into the Inbox.
 func CreateNotification(db *database.DB, in models.NotificationInput) (*models.Notification, error) {
 	id := uuid.New().String()
 	now := time.Now().UTC()
@@ -208,7 +208,7 @@ func CreateNotification(db *database.DB, in models.NotificationInput) (*models.N
 		in.Priority = "normal"
 	}
 	if in.SourceType == "" {
-		in.SourceType = "heartbeat"
+		in.SourceType = "agent"
 	}
 
 	_, err := db.Exec(

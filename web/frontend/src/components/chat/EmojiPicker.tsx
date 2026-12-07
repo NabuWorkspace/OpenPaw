@@ -27,6 +27,9 @@ export function EmojiPicker({ onSelect }: { onSelect: (emoji: string) => void })
         onClick={() => setOpen(!open)}
         className="p-1 rounded hover:bg-surface-2 text-text-3 hover:text-text-1 transition-colors cursor-pointer"
         title="Add reaction"
+        aria-label="Add reaction"
+        aria-expanded={open}
+        type="button"
       >
         <SmilePlus className="w-3.5 h-3.5" />
       </button>

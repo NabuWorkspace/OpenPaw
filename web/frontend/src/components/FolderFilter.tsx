@@ -37,7 +37,8 @@ export function FolderFilter({
     setAdding(false);
   };
 
-  if (folders.length === 0 && unfiledCount === totalCount && !onAddFolder) return null;
+  // No folders yet: nothing to filter by. Folders are made from an agent's page.
+  if (folders.length === 0) return null;
 
   const pill = (
     label: string,
@@ -94,7 +95,7 @@ export function FolderFilter({
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer bg-surface-2 text-text-3 border border-dashed border-border-1 hover:border-accent-primary/30 hover:text-accent-primary"
           >
             <Plus className="w-3 h-3" />
-            Add Folder
+            Add folder
           </button>
         )
       )}

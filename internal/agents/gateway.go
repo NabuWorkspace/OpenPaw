@@ -12,7 +12,6 @@ import (
 	"github.com/openpaw/openpaw/internal/database"
 	llm "github.com/openpaw/openpaw/internal/llm"
 	"github.com/openpaw/openpaw/internal/logger"
-	"github.com/openpaw/openpaw/internal/memory"
 )
 
 // GatewayOneShot runs a single toolless completion on the gateway's model.
@@ -239,7 +238,7 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 		}
 	}
 	// Ensure history starts with user (API requirement).
-	// If it starts with assistant (e.g. heartbeat-initiated thread), convert the
+	// If it starts with assistant (e.g. a scheduled-run thread), convert the
 	// leading assistant message to a user-role context block so it isn't dropped.
 	if len(historyMsgs) > 0 && historyMsgs[0].Role != "user" {
 		historyMsgs[0] = llm.HistoryMessage{
@@ -319,18 +318,9 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 	}
 
 	cfg.ExtraHandlers = map[string]llm.ToolHandler{}
-	// Inject memory tools so agents can save/search memories across conversations
-	if m.MemoryMgr != nil {
-		m.MemoryMgr.EnsureMigrated(agentRoleSlug)
-		cfg.ExtraTools = append(cfg.ExtraTools, memory.BuildMemoryToolDefs()...)
-		if cfg.ExtraHandlers == nil {
-			cfg.ExtraHandlers = map[string]llm.ToolHandler{}
-		}
-		for name, handler := range m.MemoryMgr.MakeMemoryHandlers(agentRoleSlug) {
-			cfg.ExtraHandlers[name] = handler
-		}
+	if agentRoleSlug != "" {
+		m.applyConnections(ctx, &cfg, agentRoleSlug, false)
 	}
-
 	// Schedules: the conversation that works out a routine should be the one
 	// that files it, rather than ending on directions to the Scheduler page.
 	if m.Scheduler != nil {
@@ -345,21 +335,7 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 		cfg.System += "\n\n---\n\n" + m.buildSchedulePromptSection(canSchedule)
 	}
 
-	// Self-configuration — chiefly the heartbeat, which is the setting users ask
-	// an agent to change in words ("check in every hour") far more often than
-	// they go looking for it on the Agents page.
-	if agentRoleSlug != "" {
-		cfg.ExtraTools = append(cfg.ExtraTools, BuildAgentSettingsToolDefs()...)
-		if cfg.ExtraHandlers == nil {
-			cfg.ExtraHandlers = map[string]llm.ToolHandler{}
-		}
-		for name, handler := range m.MakeAgentSettingsToolHandlers(agentRoleSlug) {
-			cfg.ExtraHandlers[name] = handler
-		}
-		cfg.System += "\n\n---\n\n" + buildAgentSettingsPromptSection()
-	}
-
-	// The identity files themselves — SOUL, RUNBOOK, BOOT, USER, HEARTBEAT.
+	// The identity files themselves — SOUL, RUNBOOK, BOOT.
 	//
 	// Gated on agentDir because only identity-initialized agents have these
 	// files; for the rest the whole personality is a system_prompt column and
@@ -389,16 +365,6 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 		cfg.ExtraHandlers[name] = handler
 	}
 
-	// Inject context-document tools so agents can create/update knowledge docs
-	cfg.System += "\n\n---\n\n" + buildContextPromptSection(m.db, wsID)
-	cfg.ExtraTools = append(cfg.ExtraTools, BuildContextToolDefs()...)
-	if cfg.ExtraHandlers == nil {
-		cfg.ExtraHandlers = map[string]llm.ToolHandler{}
-	}
-	for name, handler := range MakeContextToolHandlers(m.db, m.DataDir, wsID, agentRoleSlug, m.broadcast) {
-		cfg.ExtraHandlers[name] = handler
-	}
-
 	// Inbox reports are workspace knowledge too: agents can mine recent reports,
 	// save or update posts, and archive processed items without sending the user
 	// back to the Inbox UI.
@@ -414,6 +380,13 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 		for name, handler := range MakeBuildToolHandlers(m.db, m.Build, agentRoleSlug, threadID) {
 			cfg.ExtraHandlers[name] = handler
 		}
+	}
+
+	// Images come from the user's own Codex or Antigravity, when installed.
+	if m.imageEngine() != nil {
+		cfg.System += "\n\n---\n\n" + buildImagePromptSection()
+		cfg.ExtraTools = append(cfg.ExtraTools, BuildImageToolDefs()...)
+		cfg.ExtraHandlers["generate_image"] = m.handleGenerateImage()
 	}
 
 	// Inject delegate_task if other agents are available for delegation
@@ -438,6 +411,10 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 	}
 
 	responseText := strings.TrimSpace(result.Text)
+	// The chat renders a link to a local image file inline.
+	if result.ImageURL != "" && !strings.Contains(responseText, result.ImageURL) {
+		responseText += "\n\n[Generated image](<" + result.ImageURL + ">)"
+	}
 
 	// If the agent hit max turns or timed out while still working, append a notice
 	if result.StopReason == "max_turns" {
@@ -493,8 +470,13 @@ func scheduledReportDirective(threadless bool) string {
 		"- If something blocked you, say plainly what it was and what you managed anyway. " +
 		"That is the finding; report it rather than asking how to proceed.\n" +
 		"- Lead with what matters. Assume the reader is skimming and may not remember the request.\n" +
-		"- Use markdown. Keep it as short as the content allows.\n"
+		"- Use markdown. Keep it as short as the content allows.\n" +
+		"- If there is genuinely nothing worth the user's attention, reply with exactly " + QuietRunToken +
+		" and nothing else. Then nothing is posted, so routine checks stay quiet.\n"
 }
+
+// QuietRunToken is the whole reply of a scheduled run with nothing to report.
+const QuietRunToken = "NOTHING_TO_REPORT"
 
 // SendScheduledPrompt sends a prompt to an agent role and returns the response.
 // If threadID is provided, the message is persisted to that chat thread.

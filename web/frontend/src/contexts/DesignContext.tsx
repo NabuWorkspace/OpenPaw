@@ -1,12 +1,12 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
 import { api, type DesignConfig } from '../lib/api';
-import { generateTheme, DEFAULT_ACCENT, DEFAULT_MODE, type ThemeMode, type ThemeInput } from '../lib/theme';
+import { generateTheme, withReadableText, DEFAULT_ACCENT, DEFAULT_MODE, type ThemeMode, type ThemeInput } from '../lib/theme';
 
 const DEFAULT_CONFIG: DesignConfig = generateTheme({ accent: DEFAULT_ACCENT, mode: DEFAULT_MODE });
 
 function configToCSSVars(config: DesignConfig): Record<string, string> {
   const vars: Record<string, string> = {};
-  for (const [key, value] of Object.entries(config)) {
+  for (const [key, value] of Object.entries(withReadableText(config))) {
     if (key === 'bg_image') continue;
     const cssKey = `--op-${key.replace(/_/g, '-')}`;
     vars[cssKey] = value;

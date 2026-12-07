@@ -194,6 +194,9 @@ func (p *CodexProvider) runOnce(ctx context.Context, cfg llm.AgentConfig, userMe
 	args := p.buildArgs(cfg, resumeID, mcpURL)
 
 	cmd := exec.CommandContext(ctx, p.binName, args...)
+	if _, secrets := codexUserMCP(cfg); len(secrets) > 0 {
+		cmd.Env = append(os.Environ(), secrets...)
+	}
 	if dir := p.resolveWorkDir(cfg.WorkspaceDir, cfg.WorkDir); dir != "" {
 		cmd.Dir = dir
 	}
@@ -367,6 +370,10 @@ func (p *CodexProvider) buildArgs(cfg llm.AgentConfig, resumeID, mcpURL string) 
 			// A teammate turn inside delegate_task can outlast the 60s default.
 			"-c", `mcp_servers.openpaw.tool_timeout_sec=900`,
 		)
+	}
+	if !cfg.ReadOnly {
+		userArgs, _ := codexUserMCP(cfg)
+		args = append(args, userArgs...)
 	}
 
 	// "-" makes codex read the prompt from stdin (avoids ARG_MAX limits).

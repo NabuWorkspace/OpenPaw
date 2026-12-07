@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
-	"strings"
 )
 
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {
@@ -42,10 +41,4 @@ func validateImageMagicBytes(file multipart.File, ext string) bool {
 		return n >= 12 && string(buf[0:4]) == "RIFF" && string(buf[8:12]) == "WEBP"
 	}
 	return false
-}
-
-// escapeLike escapes SQL LIKE wildcard characters (% and _) in a string.
-func escapeLike(s string) string {
-	r := strings.NewReplacer("%", "\\%", "_", "\\_")
-	return r.Replace(s)
 }

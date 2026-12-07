@@ -1,17 +1,16 @@
 import type { LucideIcon } from 'lucide-react';
 import {
   Bot,
-  BookOpen,
   Clock,
   FileText,
-  Heart,
+  FolderOpen,
   Inbox,
   ListTodo,
   MessageSquare,
   Settings,
 } from 'lucide-react';
 
-type AppNavGroup = 'Workspace' | 'Knowledge' | 'System' | 'More';
+type AppNavGroup = 'Workspace' | 'Team' | 'More';
 
 interface AppNavItem {
   id: string;
@@ -27,11 +26,10 @@ interface AppNavItem {
 export const APP_NAV_ITEMS: AppNavItem[] = [
   { id: 'chat', to: '/chat', icon: MessageSquare, label: 'Chats', description: 'Conversations with your agents', group: 'Workspace', defaultKey: '1', keywords: ['messages', 'new chat'] },
   { id: 'inbox', to: '/inbox', icon: Inbox, label: 'Inbox', description: 'Reports and agent posts', group: 'Workspace', defaultKey: '2', keywords: ['posts', 'reports', 'notifications'] },
-  { id: 'context', to: '/knowledge-base', icon: BookOpen, label: 'Context', description: 'Knowledge files and workspace directory', group: 'Knowledge', defaultKey: '5', keywords: ['knowledge', 'files', 'directory', 'memory'] },
-  { id: 'tasks', to: '/todo-lists', icon: ListTodo, label: 'Tasks', description: 'Workspace todo lists', group: 'Knowledge', defaultKey: '7', keywords: ['todos', 'lists'] },
-  { id: 'agents', to: '/agents', icon: Bot, label: 'Agents', description: 'Manage your staff of agents', group: 'System', defaultKey: 'a' },
-  { id: 'scheduler', to: '/scheduler', icon: Clock, label: 'Scheduler', description: 'Automations and scheduled reports', group: 'System', defaultKey: 'r', keywords: ['schedule', 'automation'] },
-  { id: 'heartbeat', to: '/heartbeat', icon: Heart, label: 'Heartbeat', description: 'Background agent activity', group: 'System', defaultKey: 'h' },
+  { id: 'files', to: '/files', icon: FolderOpen, label: 'Files', description: 'Team folder and each agent\'s own folder', group: 'Team', defaultKey: '5', keywords: ['knowledge', 'files', 'directory', 'folder'] },
+  { id: 'tasks', to: '/todo-lists', icon: ListTodo, label: 'Tasks', description: 'Workspace todo lists', group: 'Team', defaultKey: '7', keywords: ['todos', 'lists'] },
+  { id: 'agents', to: '/agents', icon: Bot, label: 'Agents', description: 'Manage your staff of agents', group: 'Team', defaultKey: 'a' },
+  { id: 'scheduler', to: '/scheduler', icon: Clock, label: 'Scheduler', description: 'Automations and scheduled reports', group: 'Team', defaultKey: 'r', keywords: ['schedule', 'automation'] },
   { id: 'logs', to: '/logs', icon: FileText, label: 'Logs', description: 'Application and agent logs', group: 'More', defaultKey: 'o' },
   { id: 'settings', to: '/settings', icon: Settings, label: 'Settings', description: 'Configure OpenPaw', group: 'More', defaultKey: ',' },
 ];

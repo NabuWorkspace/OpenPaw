@@ -130,7 +130,7 @@ export function NotificationBell() {
               className="w-full flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-medium text-text-2 hover:text-text-1 hover:bg-surface-2/50 transition-colors cursor-pointer"
             >
               <Inbox className="w-3.5 h-3.5" aria-hidden="true" />
-              Open Inbox
+              Open inbox
             </button>
           </div>
         </div>

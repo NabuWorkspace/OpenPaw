@@ -41,13 +41,13 @@ export function FolderAssign({ value, folders, onChange }: FolderAssignProps) {
     <div ref={ref} className="relative">
       <button
         onClick={() => open ? setOpen(false) : openDropdown()}
-        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm bg-surface-2 border border-border-1 hover:border-border-0 transition-colors cursor-pointer w-full text-left"
+        className="op-field flex items-center gap-2 px-3.5 rounded-lg text-sm bg-surface-2 border border-border-1 cursor-pointer w-full text-left"
       >
-        <FolderOpen className="w-3.5 h-3.5 text-text-3 flex-shrink-0" />
+        <FolderOpen className="w-4 h-4 text-text-2 flex-shrink-0" aria-hidden="true" />
         {value ? (
           <span className="text-text-1 truncate flex-1">{value}</span>
         ) : (
-          <span className="text-text-3 italic flex-1">Unfiled</span>
+          <span className="text-text-2 flex-1">No folder</span>
         )}
         {value && (
           <button
@@ -95,7 +95,7 @@ export function FolderAssign({ value, folders, onChange }: FolderAssignProps) {
                 onClick={() => select(f)}
                 className="w-full flex items-center gap-2 px-3 py-2 text-sm text-text-1 hover:bg-surface-2 transition-colors cursor-pointer text-left"
               >
-                <FolderOpen className="w-3.5 h-3.5 text-text-3 flex-shrink-0" />
+                <FolderOpen className="w-4 h-4 text-text-2 flex-shrink-0" aria-hidden="true" />
                 {f}
               </button>
             ))}

@@ -47,7 +47,7 @@ export function ToolActivityPanel({ tools, isStreaming, defaultExpanded }: {
             const display = toolDisplayName(sample.tool_name, sample.endpoint);
             return (
               <div key={g.name}>
-                <p className="text-[11px] font-medium text-text-3 uppercase tracking-wide mb-1">
+                <p className="text-xs font-medium text-text-2 mb-1">
                   {display} &times;{g.items.length}
                 </p>
                 <div className="space-y-0.5">
@@ -138,7 +138,7 @@ export function StreamingToolPanel({ tools }: { tools: StreamingTool[] }) {
             const display = toolDisplayName(sample.name, sample.endpoint);
             return (
               <div key={g.name}>
-                <p className="text-[11px] font-medium text-text-3 uppercase tracking-wide mb-1">
+                <p className="text-xs font-medium text-text-2 mb-1">
                   {display} &times;{g.items.length}
                 </p>
                 <div className="space-y-0.5">

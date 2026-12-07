@@ -65,25 +65,6 @@ func NewChatHandler(db *database.DB, agentManager *agents.Manager, dataDir strin
 	return &ChatHandler{db: db, agentManager: agentManager, dataDir: dataDir}
 }
 
-// parseAggregatedTimestamp handles timestamps returned by SQLite expressions
-// such as MAX(scanned_at). Unlike a direct TIMESTAMP column, an aggregate has
-// no declared type, so mattn/go-sqlite3 returns it as text instead of time.Time.
-func parseAggregatedTimestamp(value string) (time.Time, error) {
-	value = strings.TrimSpace(value)
-	layouts := []string{
-		"2006-01-02 15:04:05.999999999-07:00",
-		time.RFC3339Nano,
-		"2006-01-02 15:04:05.999999999",
-		"2006-01-02 15:04:05",
-	}
-	for _, layout := range layouts {
-		if parsed, err := time.Parse(layout, value); err == nil {
-			return parsed, nil
-		}
-	}
-	return time.Time{}, fmt.Errorf("unsupported timestamp %q", value)
-}
-
 func (h *ChatHandler) ListThreads(w http.ResponseWriter, r *http.Request) {
 	limit := 100
 	offset := 0
@@ -108,14 +89,10 @@ func (h *ChatHandler) ListThreads(w http.ResponseWriter, r *http.Request) {
 	}
 	args = append(args, limit, offset)
 
-	// The dream_scans join is grouped by thread rather than joined directly: a
-	// conversation several agents took part in has one scan row per agent, and
-	// a plain join would duplicate the thread once per scan.
 	rows, err := h.db.Query(
-		`SELECT t.id, t.title, COALESCE(c.cost, 0), t.pinned, t.created_at, t.updated_at, d.scanned_at
+		`SELECT t.id, t.title, COALESCE(c.cost, 0), t.pinned, t.created_at, t.updated_at
 		 FROM chat_threads t
 		 LEFT JOIN (SELECT thread_id, SUM(cost_usd) AS cost FROM chat_messages GROUP BY thread_id) c ON c.thread_id = t.id
-		 LEFT JOIN (SELECT thread_id, MAX(scanned_at) AS scanned_at FROM dream_scans GROUP BY thread_id) d ON d.thread_id = t.id
 		 WHERE t.workspace_id = ? AND COALESCE(t.parent_thread_id, '') = ''`+pinnedFilter+`
 		 ORDER BY t.updated_at DESC LIMIT ? OFFSET ?`,
 		args...,
@@ -129,21 +106,10 @@ func (h *ChatHandler) ListThreads(w http.ResponseWriter, r *http.Request) {
 	threads := []models.ChatThread{}
 	for rows.Next() {
 		var t models.ChatThread
-		var dreamedAt sql.NullString
-		if err := rows.Scan(&t.ID, &t.Title, &t.TotalCostUSD, &t.Pinned, &t.CreatedAt, &t.UpdatedAt, &dreamedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Title, &t.TotalCostUSD, &t.Pinned, &t.CreatedAt, &t.UpdatedAt); err != nil {
 			logger.Error("Failed to scan chat thread: %v", err)
 			writeError(w, http.StatusInternalServerError, "failed to scan thread")
 			return
-		}
-		if dreamedAt.Valid {
-			t.Dreamed = true
-			if at, err := parseAggregatedTimestamp(dreamedAt.String); err == nil {
-				t.DreamedAt = &at
-			} else {
-				// A damaged scan marker must never hide an otherwise healthy
-				// conversation. Keep the dreamed badge and omit only its time.
-				logger.Warn("Chat %s has an unreadable dream timestamp: %v", t.ID, err)
-			}
 		}
 		threads = append(threads, t)
 	}

@@ -189,72 +189,11 @@ test.describe('Agent Roles extended', () => {
     });
   });
 
-  test('GET /api/v1/agent-roles/{slug}/memories returns memory list', async ({ baseURL }) => {
-    // Create a role
-    const createRes = await fetch(`${baseURL}/api/v1/agent-roles`, {
-      method: 'POST',
-      headers: postHeaders(),
-      body: JSON.stringify({ name: 'E2E Memories Agent', description: 'memories test' }),
-    });
-    const role = await createRes.json();
-
-    const res = await fetch(`${baseURL}/api/v1/agent-roles/${role.slug}/memories`, {
-      headers: authHeaders(),
-    });
-    expect(res.ok).toBeTruthy();
-    const body = await res.json();
-    expect(Array.isArray(body) || typeof body === 'object').toBeTruthy();
-
-    // Cleanup
-    await fetch(`${baseURL}/api/v1/agent-roles/${role.slug}`, {
-      method: 'DELETE',
-      headers: postHeaders(),
-    });
-  });
-
-  test('GET /api/v1/agent-roles/{slug}/memories/stats returns stats', async ({ baseURL }) => {
-    // Create a role
-    const createRes = await fetch(`${baseURL}/api/v1/agent-roles`, {
-      method: 'POST',
-      headers: postHeaders(),
-      body: JSON.stringify({ name: 'E2E MemStats Agent', description: 'mem stats test' }),
-    });
-    const role = await createRes.json();
-
-    const res = await fetch(`${baseURL}/api/v1/agent-roles/${role.slug}/memories/stats`, {
-      headers: authHeaders(),
-    });
-    expect(res.ok).toBeTruthy();
-    const body = await res.json();
-    expect(typeof body).toBe('object');
-
-    // Cleanup
-    await fetch(`${baseURL}/api/v1/agent-roles/${role.slug}`, {
-      method: 'DELETE',
-      headers: postHeaders(),
-    });
-  });
-
   test('GET /api/v1/agent-roles/nonexistent returns 404', async ({ baseURL }) => {
     const res = await fetch(`${baseURL}/api/v1/agent-roles/nonexistent-slug-xyz`, {
       headers: authHeaders(),
     });
     expect(res.status).toBe(404);
-  });
-
-  test('GET /api/v1/agent-roles/{slug}/memory returns agent memory', async ({ baseURL }) => {
-    // Use an existing role from the list
-    const listRes = await fetch(`${baseURL}/api/v1/agent-roles`, { headers: authHeaders() });
-    const roles = await listRes.json();
-    if (!Array.isArray(roles) || roles.length === 0) {
-      test.skip();
-      return;
-    }
-
-    const res = await fetch(`${baseURL}/api/v1/agent-roles/${roles[0].slug}/memory`, {
-      headers: authHeaders(),
-    });
-    expect(res.status).toBeLessThan(500);
   });
 
   test('GET /api/v1/agent-roles/{slug}/files returns agent files', async ({ baseURL }) => {
@@ -524,40 +463,6 @@ test.describe('Schedules extended', () => {
 
     // Cleanup
     await fetch(`${baseURL}/api/v1/schedules/${schedule.id}`, {
-      method: 'DELETE',
-      headers: postHeaders(),
-    });
-  });
-});
-
-// --- Context Extended ---
-
-test.describe('Context extended', () => {
-  test('GET /api/v1/context/files returns file list', async ({ baseURL }) => {
-    const res = await fetch(`${baseURL}/api/v1/context/files`, { headers: authHeaders() });
-    expect(res.ok).toBeTruthy();
-    const body = await res.json();
-    expect(Array.isArray(body)).toBeTruthy();
-  });
-
-  test('PUT /api/v1/context/folders/{id} updates a folder', async ({ baseURL }) => {
-    // Create a folder first
-    const createRes = await fetch(`${baseURL}/api/v1/context/folders`, {
-      method: 'POST',
-      headers: postHeaders(),
-      body: JSON.stringify({ name: 'E2E Update Folder' }),
-    });
-    const folder = await createRes.json();
-
-    const res = await fetch(`${baseURL}/api/v1/context/folders/${folder.id}`, {
-      method: 'PUT',
-      headers: postHeaders(),
-      body: JSON.stringify({ name: 'E2E Renamed Folder' }),
-    });
-    expect(res.ok).toBeTruthy();
-
-    // Cleanup
-    await fetch(`${baseURL}/api/v1/context/folders/${folder.id}`, {
       method: 'DELETE',
       headers: postHeaders(),
     });

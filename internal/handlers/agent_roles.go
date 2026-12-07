@@ -18,6 +18,7 @@ import (
 	"github.com/openpaw/openpaw/internal/database"
 	"github.com/openpaw/openpaw/internal/logger"
 	"github.com/openpaw/openpaw/internal/models"
+	"github.com/openpaw/openpaw/internal/providers"
 )
 
 type AgentRolesHandler struct {
@@ -49,7 +50,7 @@ func (h *AgentRolesHandler) validateProvider(provider string) error {
 func (h *AgentRolesHandler) List(w http.ResponseWriter, r *http.Request) {
 	enabledOnly := r.URL.Query().Get("enabled") == "true"
 
-	query := "SELECT id, slug, name, description, system_prompt, model, provider, avatar_path, avatar_description, enabled, sort_order, is_preset, identity_initialized, heartbeat_enabled, heartbeat_interval_sec, heartbeat_max_turns, heartbeat_timeout_sec, library_slug, library_version, folder, workspace_id, created_at, updated_at FROM agent_roles"
+	query := "SELECT id, slug, name, description, system_prompt, model, provider, avatar_path, avatar_description, enabled, sort_order, is_preset, identity_initialized, library_slug, library_version, folder, workspace_id, created_at, updated_at FROM agent_roles"
 	var args []interface{}
 	var conditions []string
 	if enabledOnly {
@@ -73,7 +74,7 @@ func (h *AgentRolesHandler) List(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var role models.AgentRole
 		var workspaceID sql.NullString
-		if err := rows.Scan(&role.ID, &role.Slug, &role.Name, &role.Description, &role.SystemPrompt, &role.Model, &role.Provider, &role.AvatarPath, &role.AvatarDescription, &role.Enabled, &role.SortOrder, &role.IsPreset, &role.IdentityInitialized, &role.HeartbeatEnabled, &role.HeartbeatIntervalSec, &role.HeartbeatMaxTurns, &role.HeartbeatTimeoutSec, &role.LibrarySlug, &role.LibraryVersion, &role.Folder, &workspaceID, &role.CreatedAt, &role.UpdatedAt); err != nil {
+		if err := rows.Scan(&role.ID, &role.Slug, &role.Name, &role.Description, &role.SystemPrompt, &role.Model, &role.Provider, &role.AvatarPath, &role.AvatarDescription, &role.Enabled, &role.SortOrder, &role.IsPreset, &role.IdentityInitialized, &role.LibrarySlug, &role.LibraryVersion, &role.Folder, &workspaceID, &role.CreatedAt, &role.UpdatedAt); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to scan agent role")
 			return
 		}
@@ -92,9 +93,9 @@ func (h *AgentRolesHandler) Get(w http.ResponseWriter, r *http.Request) {
 	var role models.AgentRole
 	var workspaceID sql.NullString
 	err := h.db.QueryRow(
-		"SELECT id, slug, name, description, system_prompt, model, provider, avatar_path, avatar_description, enabled, sort_order, is_preset, identity_initialized, heartbeat_enabled, heartbeat_interval_sec, heartbeat_max_turns, heartbeat_timeout_sec, library_slug, library_version, folder, workspace_id, created_at, updated_at FROM agent_roles WHERE slug = ?",
+		"SELECT id, slug, name, description, system_prompt, model, provider, avatar_path, avatar_description, enabled, sort_order, is_preset, identity_initialized, library_slug, library_version, folder, workspace_id, created_at, updated_at FROM agent_roles WHERE slug = ?",
 		slug,
-	).Scan(&role.ID, &role.Slug, &role.Name, &role.Description, &role.SystemPrompt, &role.Model, &role.Provider, &role.AvatarPath, &role.AvatarDescription, &role.Enabled, &role.SortOrder, &role.IsPreset, &role.IdentityInitialized, &role.HeartbeatEnabled, &role.HeartbeatIntervalSec, &role.HeartbeatMaxTurns, &role.HeartbeatTimeoutSec, &role.LibrarySlug, &role.LibraryVersion, &role.Folder, &workspaceID, &role.CreatedAt, &role.UpdatedAt)
+	).Scan(&role.ID, &role.Slug, &role.Name, &role.Description, &role.SystemPrompt, &role.Model, &role.Provider, &role.AvatarPath, &role.AvatarDescription, &role.Enabled, &role.SortOrder, &role.IsPreset, &role.IdentityInitialized, &role.LibrarySlug, &role.LibraryVersion, &role.Folder, &workspaceID, &role.CreatedAt, &role.UpdatedAt)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "agent role not found")
 		return
@@ -204,9 +205,9 @@ func (h *AgentRolesHandler) Update(w http.ResponseWriter, r *http.Request) {
 	var existing models.AgentRole
 	var existingWorkspaceID sql.NullString
 	err := h.db.QueryRow(
-		"SELECT id, slug, name, description, system_prompt, model, provider, avatar_path, avatar_description, enabled, sort_order, is_preset, identity_initialized, heartbeat_enabled, heartbeat_interval_sec, heartbeat_max_turns, heartbeat_timeout_sec, library_slug, library_version, folder, workspace_id, created_at, updated_at FROM agent_roles WHERE slug = ?",
+		"SELECT id, slug, name, description, system_prompt, model, provider, avatar_path, avatar_description, enabled, sort_order, is_preset, identity_initialized, library_slug, library_version, folder, workspace_id, created_at, updated_at FROM agent_roles WHERE slug = ?",
 		slug,
-	).Scan(&existing.ID, &existing.Slug, &existing.Name, &existing.Description, &existing.SystemPrompt, &existing.Model, &existing.Provider, &existing.AvatarPath, &existing.AvatarDescription, &existing.Enabled, &existing.SortOrder, &existing.IsPreset, &existing.IdentityInitialized, &existing.HeartbeatEnabled, &existing.HeartbeatIntervalSec, &existing.HeartbeatMaxTurns, &existing.HeartbeatTimeoutSec, &existing.LibrarySlug, &existing.LibraryVersion, &existing.Folder, &existingWorkspaceID, &existing.CreatedAt, &existing.UpdatedAt)
+	).Scan(&existing.ID, &existing.Slug, &existing.Name, &existing.Description, &existing.SystemPrompt, &existing.Model, &existing.Provider, &existing.AvatarPath, &existing.AvatarDescription, &existing.Enabled, &existing.SortOrder, &existing.IsPreset, &existing.IdentityInitialized, &existing.LibrarySlug, &existing.LibraryVersion, &existing.Folder, &existingWorkspaceID, &existing.CreatedAt, &existing.UpdatedAt)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "agent role not found")
 		return
@@ -224,12 +225,6 @@ func (h *AgentRolesHandler) Update(w http.ResponseWriter, r *http.Request) {
 		Provider          *string `json:"provider"`
 		AvatarPath        *string `json:"avatar_path"`
 		AvatarDescription *string `json:"avatar_description"`
-		HeartbeatEnabled  *bool   `json:"heartbeat_enabled"`
-		// 0 means "inherit the global heartbeat setting" — a real value, not
-		// "unset", so these stay pointers to tell "leave alone" from "reset".
-		HeartbeatInterval *int    `json:"heartbeat_interval_sec"`
-		HeartbeatMaxTurns *int    `json:"heartbeat_max_turns"`
-		HeartbeatTimeout  *int    `json:"heartbeat_timeout_sec"`
 		Folder            *string `json:"folder"`
 		WorkspaceID       *string `json:"workspace_id"`
 	}
@@ -265,18 +260,6 @@ func (h *AgentRolesHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if req.AvatarDescription != nil {
 		existing.AvatarDescription = *req.AvatarDescription
 	}
-	if req.HeartbeatEnabled != nil {
-		existing.HeartbeatEnabled = *req.HeartbeatEnabled
-	}
-	if req.HeartbeatInterval != nil {
-		existing.HeartbeatIntervalSec = clampNonNegative(*req.HeartbeatInterval)
-	}
-	if req.HeartbeatMaxTurns != nil {
-		existing.HeartbeatMaxTurns = clampNonNegative(*req.HeartbeatMaxTurns)
-	}
-	if req.HeartbeatTimeout != nil {
-		existing.HeartbeatTimeoutSec = clampNonNegative(*req.HeartbeatTimeout)
-	}
 	if req.Folder != nil {
 		existing.Folder = *req.Folder
 	}
@@ -296,8 +279,8 @@ func (h *AgentRolesHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	_, err = h.db.Exec(
-		`UPDATE agent_roles SET name = ?, description = ?, system_prompt = ?, model = ?, provider = ?, avatar_path = ?, avatar_description = ?, heartbeat_enabled = ?, heartbeat_interval_sec = ?, heartbeat_max_turns = ?, heartbeat_timeout_sec = ?, folder = ?, workspace_id = ?, updated_at = ? WHERE slug = ?`,
-		existing.Name, existing.Description, existing.SystemPrompt, existing.Model, existing.Provider, existing.AvatarPath, existing.AvatarDescription, existing.HeartbeatEnabled, existing.HeartbeatIntervalSec, existing.HeartbeatMaxTurns, existing.HeartbeatTimeoutSec, existing.Folder, existing.WorkspaceID, now, slug,
+		`UPDATE agent_roles SET name = ?, description = ?, system_prompt = ?, model = ?, provider = ?, avatar_path = ?, avatar_description = ?, folder = ?, workspace_id = ?, updated_at = ? WHERE slug = ?`,
+		existing.Name, existing.Description, existing.SystemPrompt, existing.Model, existing.Provider, existing.AvatarPath, existing.AvatarDescription, existing.Folder, existing.WorkspaceID, now, slug,
 	)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update agent role")
@@ -511,27 +494,51 @@ func (h *AgentRolesHandler) InitFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "initialized"})
 }
 
-func (h *AgentRolesHandler) ListMemory(w http.ResponseWriter, r *http.Request) {
-	slug := chi.URLParam(r, "slug")
-	files, err := agents.ListMemoryFiles(h.dataDir, slug)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list memory files")
-		return
-	}
-	writeJSON(w, http.StatusOK, files)
-}
-
 // Gateway file endpoints
 
 // DescribeAvatar uses a vision model to analyze an avatar image and generate a visual description.
 const describeAvatarPrompt = "Describe this character's visual appearance in 2-3 sentences for use as a reference in AI image generation. Focus on species/form, colors, clothing, distinctive features, and art style. Be specific and concise."
 
-// clampNonNegative floors a value at zero. The heartbeat overrides treat 0 as
-// "inherit the global setting", so a negative would otherwise become an
-// interval that fires continuously or a timeout that expires instantly.
-func clampNonNegative(v int) int {
-	if v < 0 {
-		return 0
+// GetConnections lists the user's MCP servers (names only, never secrets) and
+// which ones this agent is connected to.
+func (h *AgentRolesHandler) GetConnections(w http.ResponseWriter, r *http.Request) {
+	slug := chi.URLParam(r, "slug")
+	var provider string
+	if err := h.db.QueryRow("SELECT provider FROM agent_roles WHERE slug = ?", slug).Scan(&provider); err != nil {
+		writeError(w, http.StatusNotFound, "agent not found")
+		return
 	}
-	return v
+	selected := agents.AgentMCPServers(h.db, slug)
+	if selected == nil {
+		selected = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"available": providers.ListUserMCPServers(),
+		"selected":  selected,
+		// agy loads its own MCP setup; per-agent connections don't apply.
+		"engine_manages_own": provider == "agy",
+	})
+}
+
+// UpdateConnections saves which MCP servers this agent is connected to.
+func (h *AgentRolesHandler) UpdateConnections(w http.ResponseWriter, r *http.Request) {
+	slug := chi.URLParam(r, "slug")
+	var req struct {
+		Selected []string `json:"selected"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	var exists int
+	if err := h.db.QueryRow("SELECT 1 FROM agent_roles WHERE slug = ?", slug).Scan(&exists); err != nil {
+		writeError(w, http.StatusNotFound, "agent not found")
+		return
+	}
+	if err := agents.SetAgentMCPServers(h.db, slug, req.Selected); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to save connections")
+		return
+	}
+	h.db.LogAudit("user", "agent_connections_updated", "agent", "agent_role", slug, strings.Join(req.Selected, ","))
+	writeJSON(w, http.StatusOK, map[string]interface{}{"selected": req.Selected})
 }

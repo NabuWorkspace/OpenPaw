@@ -224,6 +224,11 @@ export function TodoLists() {
     try {
       const data = await todoApi.list();
       setLists(data);
+      // On desktop, open the first list instead of an empty "pick one" pane.
+      // Phones keep the list picker first, since the two panes stack there.
+      if (data.length > 0 && window.matchMedia('(min-width: 768px)').matches) {
+        setSelectedListId((cur) => cur ?? data[0].id);
+      }
     } catch {
       toast('error', 'Failed to load tasks');
     } finally {
@@ -458,6 +463,7 @@ export function TodoLists() {
     .filter((i) => i.completed)
     .sort((a, b) => a.sort_order - b.sort_order);
   const completedCount = completedItems.length;
+  const anyDetail = incompleteItems.some(hasDetail);
 
   const { dragId, overId, handleDragStart, isDragging } = useDragReorder({
     items: incompleteItems,
@@ -493,11 +499,11 @@ export function TodoLists() {
         <div className="flex-1 flex items-center justify-center">
           <EmptyState
             icon={<ListTodo className="w-8 h-8" />}
-            title="No Tasks Yet"
+            title="No tasks yet"
             description="Create a shared task list for you and your agents to work through."
             action={
               <Button variant="primary" icon={<Plus className="w-4 h-4" />} onClick={() => setListModalOpen(true)}>
-                New List
+                New list
               </Button>
             }
           />
@@ -524,7 +530,7 @@ export function TodoLists() {
           }`}
         >
           <div className="flex items-center justify-between px-3 py-3 border-b border-border-0">
-            <span className="text-xs font-semibold text-text-3 uppercase tracking-wider">Lists</span>
+            <span className="text-xs font-semibold text-text-2">Lists</span>
             <button
               onClick={() => { setEditingList(null); setListModalOpen(true); }}
               className="p-1 rounded-md text-text-2 hover:text-text-1 hover:bg-surface-2 transition-colors cursor-pointer"
@@ -612,25 +618,28 @@ export function TodoLists() {
                   style={{ backgroundColor: selectedList.color || colorPresets[5] }}
                 />
                 <div className="flex-1 min-w-0">
-                  <h2 className="text-base font-semibold text-text-1 truncate">
+                  <h2 className="text-base font-semibold text-text-0 truncate">
                     {selectedList.name}
                   </h2>
                   {selectedList.description && (
-                    <p className="text-xs text-text-3 truncate">{selectedList.description}</p>
+                    <p className="text-xs text-text-2 truncate">{selectedList.description}</p>
                   )}
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs text-text-3 tabular-nums">
-                    {selectedList.completed_items ?? 0}/{selectedList.total_items ?? 0}
+                  <span className="text-xs text-text-2 tabular-nums whitespace-nowrap">
+                    {selectedList.completed_items ?? 0} of {selectedList.total_items ?? 0} done
                   </span>
-                  <button
-                    onClick={() => setShowCompleted(!showCompleted)}
-                    className="flex items-center gap-1.5 px-2 py-1 rounded-md text-xs text-text-2 hover:text-text-1 hover:bg-surface-2 transition-colors cursor-pointer"
-                    title={showCompleted ? 'Hide completed' : 'Show completed'}
-                  >
-                    {showCompleted ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                    <span className="hidden sm:inline">{completedCount} done</span>
-                  </button>
+                  {completedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCompleted(!showCompleted)}
+                      aria-pressed={showCompleted}
+                      className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-border-1 text-xs text-text-2 hover:text-text-1 hover:bg-surface-2 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      {showCompleted ? <EyeOff className="w-3.5 h-3.5" aria-hidden="true" /> : <Eye className="w-3.5 h-3.5" aria-hidden="true" />}
+                      {showCompleted ? 'Hide done' : 'Show done'}
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -640,11 +649,11 @@ export function TodoLists() {
               <div className="flex-1 overflow-y-auto">
                 {itemsLoading ? (
                   <div className="flex items-center justify-center py-12">
-                    <span className="text-sm text-text-3">Loading items...</span>
+                    <span className="text-sm text-text-2">Loading tasks…</span>
                   </div>
                 ) : items.length === 0 ? (
                   <div className="flex items-center justify-center py-12">
-                    <span className="text-sm text-text-3">No items yet. Add one above.</span>
+                    <span className="text-sm text-text-2">No tasks yet. Add one above.</span>
                   </div>
                 ) : (
                   <div>
@@ -681,14 +690,14 @@ export function TodoLists() {
                                   : <ChevronRight className="w-3.5 h-3.5" />}
                               </button>
                             ) : (
-                              // Keeps titles aligned whether or not a row expands.
-                              <span className="flex-shrink-0 w-[18px]" aria-hidden="true" />
+                              // Keeps titles aligned when some rows expand.
+                              anyDetail && <span className="flex-shrink-0 w-[18px]" aria-hidden="true" />
                             )}
 
-                            {/* Drag handle */}
+                            {/* Drag handle: floats in the row's left gutter so it takes no space */}
                             <span
                               onMouseDown={(e) => handleDragStart(item.id, e)}
-                              className="flex-shrink-0 cursor-grab active:cursor-grabbing text-text-3 opacity-0 group-hover:opacity-60 transition-opacity"
+                              className="absolute left-0.5 md:left-1.5 top-1/2 -translate-y-1/2 cursor-grab active:cursor-grabbing text-text-3 opacity-0 group-hover:opacity-70 transition-opacity"
                               title="Drag to reorder"
                             >
                               <GripVertical className="w-4 h-4" />
@@ -722,7 +731,7 @@ export function TodoLists() {
                               )}
 
                               {item.in_progress && (
-                                <span className="flex-shrink-0 px-1.5 py-0.5 rounded-md bg-accent-muted text-accent-primary text-[10px] font-semibold uppercase tracking-wider">
+                                <span className="flex-shrink-0 px-1.5 py-0.5 rounded-md bg-accent-muted text-accent-primary text-xs font-semibold">
                                   In progress
                                 </span>
                               )}
@@ -787,7 +796,7 @@ export function TodoLists() {
                     {completedCount > 0 && showCompleted && (
                       <div>
                         <div className="px-4 md:px-6 py-2 bg-surface-1/30">
-                          <span className="text-xs font-medium text-text-3 uppercase tracking-wider">
+                          <span className="text-xs font-medium text-text-2">
                             Completed ({completedCount})
                           </span>
                         </div>

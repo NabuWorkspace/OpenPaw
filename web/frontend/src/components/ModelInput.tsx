@@ -25,7 +25,7 @@ export function ModelInput({
         value={value}
         onChange={e => onChange(e.target.value)}
         placeholder={placeholder}
-        className="block w-full rounded-lg border border-border-1 bg-surface-0 text-text-1 px-3 py-2 text-sm placeholder:text-text-3 focus:border-accent-primary focus:ring-1 focus:ring-accent-primary outline-none"
+        className="op-field block w-full rounded-lg border border-border-1 bg-surface-2 text-text-0 px-3.5 text-sm placeholder:text-text-3 focus:ring-0"
       />
       <datalist id={`${id}-options`}>
         {models.map(m => (

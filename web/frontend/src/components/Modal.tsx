@@ -53,8 +53,13 @@ export function Modal({ open, onClose, title, children, size = 'md' }: ModalProp
       requestAnimationFrame(() => {
         const dialog = dialogRef.current;
         if (dialog) {
-          const first = dialog.querySelector<HTMLElement>(FOCUSABLE);
-          if (first) first.focus();
+          // Keep focus a child already took (autoFocus), else start on the
+          // first field rather than the close button.
+          if (dialog.contains(document.activeElement)) return;
+          const target =
+            dialog.querySelector<HTMLElement>('input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled])') ??
+            dialog.querySelector<HTMLElement>(FOCUSABLE);
+          if (target) target.focus();
           else dialog.focus();
         }
       });

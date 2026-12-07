@@ -37,9 +37,9 @@ function ViewTogglesMenu() {
   }, [open]);
 
   const items: { key: ViewToggleKey; label: string; checked: boolean }[] = [
-    { key: 'sidebar', label: 'Toggle Sidebar', checked: sidebar },
-    { key: 'chatList', label: 'Toggle Chat List', checked: chatList },
-    { key: 'chatPanel', label: 'Toggle Chat Panel', checked: chatPanel },
+    { key: 'sidebar', label: 'Toggle sidebar', checked: sidebar },
+    { key: 'chatList', label: 'Toggle chat list', checked: chatList },
+    { key: 'chatPanel', label: 'Toggle chat panel', checked: chatPanel },
   ];
 
   // Every pane this menu controls is desktop-only: the sidebar is hidden below

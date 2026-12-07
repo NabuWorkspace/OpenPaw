@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { Globe } from 'lucide-react';
 import { workspaces } from '../lib/api-helpers';
 import type { Workspace } from '../lib/types';
 
@@ -25,14 +24,13 @@ export function AvailabilitySelect({ value, onChange, className, label = 'Availa
 
   return (
     <div className={className}>
-      <label className="block text-xs font-medium text-text-2 mb-1.5 flex items-center gap-1.5">
-        <Globe className="w-3.5 h-3.5" />
+      <label htmlFor="agent-availability" className="block text-sm font-medium text-text-1 mb-1.5">
         {label}
       </label>
       <select
         value={value || ''}
         onChange={(e) => onChange(e.target.value || null)}
-        className="w-full px-3 py-2 rounded-lg border border-border-1 bg-surface-0 text-sm text-text-1 hover:border-border-0 focus:border-accent-primary focus:ring-1 focus:ring-accent-primary transition-colors cursor-pointer"
+        id="agent-availability" className="op-field block w-full rounded-lg border border-border-1 bg-surface-2 text-text-0 pl-3.5 pr-9 text-sm focus:ring-0 cursor-pointer"
       >
         <option value="">All workspaces</option>
         {workspaceList.map((w) => (

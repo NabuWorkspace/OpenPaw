@@ -1,15 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   FileText,
-  RefreshCw,
   Clock,
-  DollarSign,
   Zap,
   Activity,
 } from 'lucide-react';
-import { Toggle } from '../components/Toggle';
 import { Header } from '../components/Header';
-import { Button } from '../components/Button';
 import { Card } from '../components/Card';
 import { EmptyState } from '../components/EmptyState';
 import { DataTable } from '../components/DataTable';
@@ -20,23 +16,20 @@ import { SearchBar } from '../components/SearchBar';
 import { useWebSocket } from '../lib/useWebSocket';
 
 const CATEGORIES = [
-  { value: '', label: 'All Categories' },
+  { value: '', label: 'All categories' },
   { value: 'auth', label: 'Auth' },
   { value: 'chat', label: 'Chat' },
   { value: 'agent', label: 'Agent' },
-  { value: 'tool_call', label: 'Tool Calls' },
+  { value: 'tool_call', label: 'Tool calls' },
   { value: 'schedule', label: 'Schedules' },
-  { value: 'heartbeat', label: 'Heartbeat' },
-  { value: 'dreaming', label: 'Dreaming' },
   { value: 'todo', label: 'Tasks' },
-  { value: 'context', label: 'Context' },
   { value: 'workspace', label: 'Workspaces' },
   { value: 'settings', label: 'Settings' },
   { value: 'system', label: 'System' },
 ];
 
 const ACTION_TYPES = [
-  { value: '', label: 'All Actions' },
+  { value: '', label: 'All actions' },
   { value: 'login', label: 'Login' },
   { value: 'logout', label: 'Logout' },
   { value: 'login_failed', label: 'Login failed' },
@@ -59,18 +52,13 @@ const ACTION_TYPES = [
   { value: 'agent_tool_call', label: 'Agent tool call' },
   { value: 'agent_stopped', label: 'Agent stopped' },
   { value: 'agent_identity_file_written', label: 'Agent identity file written' },
-  { value: 'agent_self_settings_updated', label: 'Agent self settings updated' },
+  { value: 'agent_connections_updated', label: 'Agent connections updated' },
   { value: 'inbox_post_created', label: 'Inbox post created' },
   { value: 'build_dispatch', label: 'Build dispatch' },
   { value: 'schedule_created', label: 'Schedule created' },
   { value: 'schedule_updated', label: 'Schedule updated' },
   { value: 'schedule_deleted', label: 'Schedule deleted' },
   { value: 'schedule_run_now', label: 'Schedule run now' },
-  { value: 'heartbeat_executed', label: 'Heartbeat executed' },
-  { value: 'heartbeat_run_now', label: 'Heartbeat run now' },
-  { value: 'heartbeat_config_updated', label: 'Heartbeat config updated' },
-  { value: 'dreaming_run_now', label: 'Dreaming run now' },
-  { value: 'dreaming_config_updated', label: 'Dreaming config updated' },
   { value: 'todo_list_created', label: 'Todo list created' },
   { value: 'todo_list_updated', label: 'Todo list updated' },
   { value: 'todo_list_deleted', label: 'Todo list deleted' },
@@ -81,14 +69,6 @@ const ACTION_TYPES = [
   { value: 'todo_item_uncompleted', label: 'Todo item uncompleted' },
   { value: 'todo_item_deleted', label: 'Todo item deleted' },
   { value: 'todo_item_enhanced', label: 'Todo item enhanced' },
-  { value: 'context_folder_created', label: 'Context folder created' },
-  { value: 'context_folder_deleted', label: 'Context folder deleted' },
-  { value: 'context_file_uploaded', label: 'Context file uploaded' },
-  { value: 'context_file_deleted', label: 'Context file deleted' },
-  { value: 'context_document_created', label: 'Context document created' },
-  { value: 'context_document_updated', label: 'Context document updated' },
-  { value: 'context_document_deleted', label: 'Context document deleted' },
-  { value: 'about_you_updated', label: 'About you updated' },
   { value: 'workspace_created', label: 'Workspace created' },
   { value: 'workspace_updated', label: 'Workspace updated' },
   { value: 'workspace_deleted', label: 'Workspace deleted' },
@@ -107,10 +87,7 @@ const categoryColorMap: Record<string, string> = {
   agent: 'text-emerald-400 bg-emerald-500/10',
   tool_call: 'text-amber-400 bg-amber-500/10',
   schedule: 'text-cyan-400 bg-cyan-500/10',
-  heartbeat: 'text-pink-400 bg-pink-500/10',
-  dreaming: 'text-indigo-400 bg-indigo-500/10',
   todo: 'text-orange-400 bg-orange-500/10',
-  context: 'text-teal-400 bg-teal-500/10',
   workspace: 'text-sky-400 bg-sky-500/10',
   settings: 'text-rose-300 bg-rose-400/10',
   system: 'text-gray-400 bg-gray-500/10',
@@ -124,11 +101,9 @@ function actionColor(entry: LogEntry): string {
 
 const PAGE_SIZE = 50;
 
-function formatCost(value: number): string {
-  if (value === 0) return '$0.00';
-  if (value < 0.01) return `$${value.toFixed(4)}`;
-  return `$${value.toFixed(2)}`;
-}
+const categoryLabel = new Map(CATEGORIES.map(c => [c.value, c.label]));
+const actionLabel = new Map(ACTION_TYPES.map(a => [a.value, a.label]));
+const humanize = (v: string) => (v ? v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, ' ') : v);
 
 function formatNumber(value: number): string {
   return value.toLocaleString();
@@ -142,7 +117,6 @@ export function Logs() {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [actionFilter, setActionFilter] = useState('');
-  const [autoRefresh, setAutoRefresh] = useState(false);
   const [stats, setStats] = useState<LogStats | null>(null);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -184,8 +158,8 @@ export function Logs() {
 
   const wsDebounceRef = useRef<number | null>(null);
 
+  // The log updates itself as things happen; there is nothing to refresh.
   const handleWsMessage = useCallback((msg: WSMessage) => {
-    if (!autoRefresh) return;
     if (msg.type === 'audit_log_created') {
       if (wsDebounceRef.current) clearTimeout(wsDebounceRef.current);
       wsDebounceRef.current = window.setTimeout(() => {
@@ -193,16 +167,16 @@ export function Logs() {
         loadStats();
       }, 1_000);
     }
-  }, [autoRefresh, loadLogs, loadStats]);
+  }, [loadLogs, loadStats]);
 
-  const { connected: wsConnected } = useWebSocket({ onMessage: handleWsMessage, enabled: autoRefresh });
+  const { connected: wsConnected } = useWebSocket({ onMessage: handleWsMessage });
 
-  // Fallback: poll every 10s when auto-refresh is on but WS is disconnected
+  // Fallback: poll every 10s while the live connection is down.
   useEffect(() => {
-    if (!autoRefresh || wsConnected) return;
+    if (wsConnected) return;
     const interval = setInterval(loadLogs, 10_000);
     return () => clearInterval(interval);
-  }, [autoRefresh, wsConnected, loadLogs]);
+  }, [wsConnected, loadLogs]);
 
   // Clean up debounce timer
   useEffect(() => {
@@ -221,37 +195,18 @@ export function Logs() {
 
   return (
     <div className="flex flex-col h-full">
-      <Header
-        title="Activity Log"
-        actions={
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-text-2">Auto-refresh</span>
-            <Toggle enabled={autoRefresh} onChange={setAutoRefresh} label="Auto-refresh logs" />
-          </div>
-        }
-      />
+      <Header title="Activity log" />
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6">
         {stats && (
-          <div className="flex gap-3 mb-4 md:mb-6 overflow-x-auto md:grid md:grid-cols-3">
-            <Card className="shrink-0 min-w-[140px] flex-1">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-emerald-500/10 shrink-0">
-                  <DollarSign className="w-4 h-4 text-emerald-400" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs text-text-3 whitespace-nowrap">Est. Cost</p>
-                  <p className="text-lg font-semibold text-text-0 truncate">{formatCost(stats.total_cost_usd)}</p>
-                </div>
-              </div>
-            </Card>
+          <div className="grid grid-cols-2 gap-3 mb-4 md:mb-6 max-w-2xl">
             <Card className="shrink-0 min-w-[140px] flex-1">
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded-lg bg-amber-500/10 shrink-0">
                   <Zap className="w-4 h-4 text-amber-400" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs text-text-3 whitespace-nowrap">Tokens</p>
+                  <p className="text-xs text-text-2 whitespace-nowrap">Tokens</p>
                   <p className="text-lg font-semibold text-text-0 truncate">{formatNumber(stats.total_tokens)}</p>
                 </div>
               </div>
@@ -262,7 +217,7 @@ export function Logs() {
                   <Activity className="w-4 h-4 text-blue-400" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs text-text-3 whitespace-nowrap">Activity</p>
+                  <p className="text-xs text-text-2 whitespace-nowrap">Activity</p>
                   <p className="text-lg font-semibold text-text-0 truncate">{formatNumber(stats.total_activity)}</p>
                 </div>
               </div>
@@ -287,9 +242,6 @@ export function Logs() {
                 options={ACTION_TYPES}
               />
             </div>
-            <Button variant="secondary" size="sm" onClick={loadLogs} icon={<RefreshCw className="w-4 h-4" />}>
-              <span className="hidden sm:inline">Refresh</span>
-            </Button>
           </div>
         </div>
 
@@ -311,7 +263,7 @@ export function Logs() {
                     const color = categoryColorMap[l.category] || 'text-gray-400 bg-gray-500/10';
                     return (
                       <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${color}`}>
-                        {l.category}
+                        {categoryLabel.get(l.category) ?? humanize(l.category)}
                       </span>
                     );
                   },
@@ -324,9 +276,9 @@ export function Logs() {
                     return (
                       <div>
                         <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${color}`}>
-                          {l.action}
+                          {actionLabel.get(l.action) ?? humanize(l.action)}
                         </span>
-                        <p className="text-xs text-text-3 mt-1 md:hidden">{l.username} &middot; {new Date(l.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
+                        <p className="text-xs text-text-2 mt-1 md:hidden">{l.username} &middot; {new Date(l.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
                       </div>
                     );
                   },
@@ -348,12 +300,12 @@ export function Logs() {
                 },
                 {
                   key: 'created_at',
-                  header: 'Timestamp',
+                  header: 'When',
                   hideOnMobile: true,
                   render: (l: LogEntry) => (
                     <span className="text-sm text-text-1 flex items-center gap-1.5 whitespace-nowrap">
-                      <Clock className="w-3.5 h-3.5 text-text-3" />
-                      {new Date(l.created_at).toLocaleString()}
+                      <Clock className="w-3.5 h-3.5 text-text-2" aria-hidden="true" />
+                      {new Date(l.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
                     </span>
                   ),
                 },

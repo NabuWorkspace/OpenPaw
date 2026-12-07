@@ -1,7 +1,7 @@
 /**
  * ActiveAutomationIndicator
  *
- * Shows scheduled routines and agent heartbeats that are running right now, in
+ * Shows scheduled routines that are running right now, in
  * the same floating sticky stack as chats. Unlike those
  * this card is deliberately inert — background automation has no screen to jump
  * to mid-run, so it only answers "is the system working?" and stays out of the
@@ -9,12 +9,12 @@
  */
 
 import { useEffect, useState } from 'react';
-import { CalendarClock, HeartPulse } from 'lucide-react';
+import { CalendarClock } from 'lucide-react';
 import { api } from '../lib/api';
 import { useDockCount } from '../contexts/activityDock';
 
 interface RunningAutomation {
-  kind: 'schedule' | 'heartbeat';
+  kind: 'schedule';
   id: string;
   label: string;
   detail?: string;
@@ -59,7 +59,7 @@ export function ActiveAutomationIndicator() {
         </div>
         <div className="max-h-56 overflow-y-auto">
           {runs.map((run) => {
-            const Icon = run.kind === 'heartbeat' ? HeartPulse : CalendarClock;
+            const Icon = CalendarClock;
             return (
               <div key={run.id} className="w-full flex items-center gap-2 px-3 py-2">
                 <Icon className="w-3 h-3 text-accent-primary animate-pulse flex-shrink-0" aria-hidden="true" />

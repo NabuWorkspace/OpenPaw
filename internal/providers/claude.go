@@ -300,6 +300,7 @@ func (p *ClaudeProvider) runOnce(ctx context.Context, cfg llm.AgentConfig, userM
 	// tmux) and browse the workspace files in its cwd (the active workspace dir).
 	var mcpSession *mcp.Session
 	allowed := scopedClaudeTools(mergeUnique(cfg.Tools, claudeNativeCodingTools), claudeAccessRoots(cfg))
+	mcpServers := map[string]interface{}{}
 	if len(cfg.ExtraHandlers) > 0 && p.registry != nil && p.mcpBaseURL != "" {
 		mcpSession = p.registry.Create(&mcp.Session{
 			AgentSlug: sessionAgentSlug(cfg),
@@ -309,12 +310,27 @@ func (p *ClaudeProvider) runOnce(ctx context.Context, cfg llm.AgentConfig, userM
 			Handlers:  cfg.ExtraHandlers,
 		})
 		defer p.registry.Release(mcpSession.Token)
-		mcpConfig := fmt.Sprintf(`{"mcpServers":{"openpaw":{"type":"http","url":"%s%s"}}}`, p.mcpBaseURL, mcpSession.Token)
-		args = append(args, "--mcp-config", mcpConfig)
+		mcpServers["openpaw"] = map[string]string{"type": "http", "url": p.mcpBaseURL + mcpSession.Token}
 		allowed = append(allowed, "mcp__openpaw")
+	}
+	userNames, userServers := selectUserMCP(cfg.MCPServers)
+	for _, name := range userNames {
+		mcpServers[name] = userServers[name]
+		allowed = append(allowed, "mcp__"+name)
+	}
+	if len(mcpServers) > 0 {
+		path, cleanup, err := writeClaudeMCPConfig(mcpServers)
+		if err != nil {
+			return nil, "", fmt.Errorf("write mcp config: %w", err)
+		}
+		defer cleanup()
+		args = append(args, "--mcp-config", path)
 	}
 	if len(allowed) > 0 {
 		args = append(args, "--allowedTools", strings.Join(allowed, ","))
+	}
+	if denied := claudeDeniedTools(cfg); len(denied) > 0 && len(userNames) > 0 {
+		args = append(args, "--disallowedTools", strings.Join(denied, ","))
 	}
 
 	// Grant access to any workspace-attached external directories beyond cwd.
@@ -337,9 +353,12 @@ func (p *ClaudeProvider) runOnce(ctx context.Context, cfg llm.AgentConfig, userM
 	cmd := exec.CommandContext(ctx, p.binName, args...)
 	// OpenPaw's tool set is small: load it up front instead of spending a
 	// model round-trip on ToolSearch before every delegate/build call.
-	cmd.Env = append(os.Environ(), "ENABLE_TOOL_SEARCH=false",
-		// A teammate turn inside delegate_task can run for minutes.
-		"MCP_TOOL_TIMEOUT=900000")
+	// A teammate turn inside delegate_task can run for minutes.
+	cmd.Env = append(os.Environ(), "MCP_TOOL_TIMEOUT=900000")
+	if len(userNames) == 0 {
+		// Only OpenPaw's small tool set: skip the ToolSearch round-trip.
+		cmd.Env = append(cmd.Env, "ENABLE_TOOL_SEARCH=false")
+	}
 	if dir := p.resolveWorkDir(cfg.WorkspaceDir, cfg.WorkDir); dir != "" {
 		cmd.Dir = dir
 	}

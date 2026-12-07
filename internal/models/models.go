@@ -133,20 +133,15 @@ type AuditLog struct {
 }
 
 type ChatThread struct {
-	ID             string  `json:"id"`
-	Title          string  `json:"title"`
-	ParentThreadID string  `json:"parent_thread_id,omitempty"`
-	RootMessageID  string  `json:"root_message_id,omitempty"`
-	TotalCostUSD   float64 `json:"total_cost_usd"`
-	Pinned         bool    `json:"pinned"`
-	PinSummary     string  `json:"pin_summary,omitempty"`
-	// Dreamed reports that an agent has read this conversation for memory during
-	// a dream. Surfaced in the chat list so "has this been mined yet?" is
-	// visible rather than something only the scan ledger knows.
-	Dreamed   bool       `json:"dreamed,omitempty"`
-	DreamedAt *time.Time `json:"dreamed_at,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	ID             string    `json:"id"`
+	Title          string    `json:"title"`
+	ParentThreadID string    `json:"parent_thread_id,omitempty"`
+	RootMessageID  string    `json:"root_message_id,omitempty"`
+	TotalCostUSD   float64   `json:"total_cost_usd"`
+	Pinned         bool      `json:"pinned"`
+	PinSummary     string    `json:"pin_summary,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 type ChatMessage struct {
@@ -210,24 +205,19 @@ type AgentRole struct {
 	Model        string `json:"model"`
 	// Provider pins this agent to an inference engine. Blank inherits the
 	// app-wide active provider for backwards compatibility.
-	Provider            string `json:"provider"`
-	AvatarPath          string `json:"avatar_path"`
-	AvatarDescription   string `json:"avatar_description"`
-	Enabled             bool   `json:"enabled"`
-	SortOrder           int    `json:"sort_order"`
-	IsPreset            bool   `json:"is_preset"`
-	IdentityInitialized bool   `json:"identity_initialized"`
-	HeartbeatEnabled    bool   `json:"heartbeat_enabled"`
-	// Heartbeat overrides. 0 means "inherit the global heartbeat setting".
-	HeartbeatIntervalSec int       `json:"heartbeat_interval_sec"`
-	HeartbeatMaxTurns    int       `json:"heartbeat_max_turns"`
-	HeartbeatTimeoutSec  int       `json:"heartbeat_timeout_sec"`
-	LibrarySlug          string    `json:"library_slug"`
-	LibraryVersion       string    `json:"library_version"`
-	Folder               string    `json:"folder"`
-	WorkspaceID          *string   `json:"workspace_id,omitempty"`
-	CreatedAt            time.Time `json:"created_at"`
-	UpdatedAt            time.Time `json:"updated_at"`
+	Provider            string    `json:"provider"`
+	AvatarPath          string    `json:"avatar_path"`
+	AvatarDescription   string    `json:"avatar_description"`
+	Enabled             bool      `json:"enabled"`
+	SortOrder           int       `json:"sort_order"`
+	IsPreset            bool      `json:"is_preset"`
+	IdentityInitialized bool      `json:"identity_initialized"`
+	LibrarySlug         string    `json:"library_slug"`
+	LibraryVersion      string    `json:"library_version"`
+	Folder              string    `json:"folder"`
+	WorkspaceID         *string   `json:"workspace_id,omitempty"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
 }
 
 type Notification struct {
@@ -271,37 +261,6 @@ type NotificationInput struct {
 	SourceType      string
 	SourceID        string
 	Link            string
-}
-
-type HeartbeatExecution struct {
-	ID            string     `json:"id"`
-	AgentRoleSlug string     `json:"agent_role_slug"`
-	Status        string     `json:"status"`
-	ActionsTaken  string     `json:"actions_taken"`
-	Output        string     `json:"output"`
-	Error         string     `json:"error"`
-	CostUSD       float64    `json:"cost_usd"`
-	InputTokens   int        `json:"input_tokens"`
-	OutputTokens  int        `json:"output_tokens"`
-	StartedAt     time.Time  `json:"started_at"`
-	FinishedAt    *time.Time `json:"finished_at,omitempty"`
-}
-
-// DreamRun is one agent's pass over its chats and memories.
-type DreamRun struct {
-	ID              string     `json:"id"`
-	AgentRoleSlug   string     `json:"agent_role_slug"`
-	AgentName       string     `json:"agent_name"`
-	Status          string     `json:"status"`
-	ThreadsScanned  int        `json:"threads_scanned"`
-	FactsFound      int        `json:"facts_found"`
-	MemoriesAdded   int        `json:"memories_added"`
-	MemoriesUpdated int        `json:"memories_updated"`
-	MemoriesPruned  int        `json:"memories_pruned"`
-	Summary         string     `json:"summary"`
-	Error           string     `json:"error"`
-	StartedAt       time.Time  `json:"started_at"`
-	FinishedAt      *time.Time `json:"finished_at,omitempty"`
 }
 
 type ThreadMember struct {

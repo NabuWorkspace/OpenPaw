@@ -22,7 +22,6 @@ import {
   Skull,
   Loader2,
   Terminal,
-  Moon,
   Keyboard,
   Cpu,
 } from "lucide-react";
@@ -49,7 +48,6 @@ import {
 } from "../lib/pushNotifications";
 import { EngineModels } from "../components/settings/EngineModels";
 import { ENGINES, engineLabel, engineReady, fetchEngineInfo, type EngineInfo } from "../lib/provider";
-import { Dreaming } from "../components/settings/Dreaming";
 import { useHotkeys, type HotkeysValue } from "../contexts/hotkeys";
 import { APP_NAV_ITEMS, hotkeyLabel, navigationHotkeyLabel, type HotkeyModifier } from "../lib/app-navigation";
 
@@ -57,7 +55,6 @@ const TABS = [
   { id: "profile", label: "Profile", icon: User },
   { id: "general", label: "General", icon: Settings2 },
   { id: "engines", label: "Engines", icon: Cpu },
-  { id: "dreaming", label: "Dreaming", icon: Moon },
   { id: "design", label: "Design", icon: Paintbrush },
   { id: "keyboard", label: "Keyboard", icon: Keyboard },
   { id: "notifications", label: "Notifications", icon: Bell },
@@ -216,25 +213,25 @@ function ProfileTab() {
             disabled={!usernameChanged}
             icon={<Save className="w-4 h-4" />}
           >
-            Update Username
+            Update username
           </Button>
         </div>
       </Card>
 
       <Card>
         <h3 className="text-sm font-semibold text-text-1 mb-4">
-          Change Password
+          Change password
         </h3>
         <div className="space-y-3 max-w-sm">
           <Input
-            label="Current Password"
+            label="Current password"
             type="password"
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
             autoComplete="current-password"
           />
           <Input
-            label="New Password"
+            label="New password"
             type="password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
@@ -242,7 +239,7 @@ function ProfileTab() {
             autoComplete="new-password"
           />
           <Input
-            label="Confirm New Password"
+            label="Confirm new password"
             type="password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
@@ -254,7 +251,7 @@ function ProfileTab() {
             disabled={!currentPassword || !newPassword || !confirmPassword}
             icon={<Save className="w-4 h-4" />}
           >
-            Update Password
+            Update password
           </Button>
         </div>
       </Card>
@@ -301,44 +298,38 @@ function GeneralTab() {
   };
 
   return (
-    <div className="space-y-6">
-      <Card>
-        <h3 className="text-sm font-semibold text-text-1 mb-4">
-          General Settings
-        </h3>
-        <div className="space-y-4 max-w-sm">
-          <Input
-            label="Bind Address"
-            value={bindAddress}
-            onChange={(e) => setBindAddress(e.target.value)}
-          />
-          <Input
-            label="Port"
-            type="number"
-            value={port}
-            onChange={(e) => setPort(e.target.value)}
-          />
-          {dataDir && (
-            <div className="space-y-1.5">
-              <label className="block text-sm font-medium text-text-1">
-                Data Directory
-              </label>
-              <p className="text-sm text-text-2 font-mono bg-surface-2 px-3 py-2 rounded-lg">
-                {dataDir}
-              </p>
-            </div>
-          )}
-        </div>
-      </Card>
-
-      <Button
-        onClick={save}
-        loading={saving}
-        icon={<Save className="w-4 h-4" />}
-      >
-        Save Changes
-      </Button>
-    </div>
+    <Card>
+      <h3 className="text-sm font-semibold text-text-0">Server</h3>
+      <p className="text-xs text-text-2 mt-1 mb-4">Where OpenPaw listens. Restart OpenPaw after changing these.</p>
+      <div className="space-y-4 max-w-sm">
+        <Input
+          label="Bind address"
+          value={bindAddress}
+          onChange={(e) => setBindAddress(e.target.value)}
+        />
+        <Input
+          label="Port"
+          type="number"
+          value={port}
+          onChange={(e) => setPort(e.target.value)}
+        />
+        {dataDir && (
+          <div className="space-y-1.5">
+            <p className="block text-sm font-medium text-text-1">Data folder</p>
+            <p className="text-sm text-text-2 font-mono bg-surface-2 px-3.5 py-2.5 rounded-lg break-all">
+              {dataDir}
+            </p>
+          </div>
+        )}
+        <Button
+          onClick={save}
+          loading={saving}
+          icon={<Save className="w-4 h-4" />}
+        >
+          Save changes
+        </Button>
+      </div>
+    </Card>
   );
 }
 
@@ -500,7 +491,7 @@ function NotificationsTab() {
         <div className="flex items-center justify-between p-4 rounded-lg bg-surface-2">
           <div>
             <p className="text-sm font-medium text-text-1">
-              Notification Sound
+              Notification sound
             </p>
             <p className="text-xs text-text-3">
               Play a sound when a new notification arrives
@@ -543,12 +534,12 @@ function NotificationsTab() {
 
       <Card>
         <h3 className="text-sm font-semibold text-text-1 mb-4">
-          Browser Notifications
+          Browser notifications
         </h3>
         <div className="flex items-center justify-between p-4 rounded-lg bg-surface-2">
           <div>
             <p className="text-sm font-medium text-text-1">
-              Push Notifications
+              Push notifications
             </p>
             <p className="text-xs text-text-3">
               {typeof Notification !== "undefined"
@@ -649,7 +640,7 @@ function DefaultEngineCard() {
                   ready ? "bg-green-500/10 text-green-400" : "bg-amber-500/10 text-amber-400"
                 }`}
               >
-                {ready ? "CLI ready" : "Not installed or not logged in"}
+                {ready ? "Ready" : "Not installed or signed out"}
               </span>
             </button>
           );
@@ -722,7 +713,7 @@ function EnginesTab() {
 
       <Card>
         <h3 className="text-sm font-semibold text-text-1 mb-1">
-          Agent Max Turns
+          Agent max turns
         </h3>
         <p className="text-xs text-text-3 mb-4">
           Maximum number of tool-use turns an agent can take per message. Higher
@@ -743,7 +734,7 @@ function EnginesTab() {
 
       <Card>
         <h3 className="text-sm font-semibold text-text-1 mb-1">
-          Agent Timeout
+          Agent timeout
         </h3>
         <p className="text-xs text-text-3 mb-4">
           Maximum time (in minutes) an agent can run per message. When hit, the
@@ -801,7 +792,7 @@ function EnginesTab() {
 
       <Card>
         <h3 className="text-sm font-semibold text-text-1 mb-1">
-          Context Window Limit
+          Context window limit
         </h3>
         <p className="text-xs text-text-3 mb-4">
           Override the context window size used for auto-compact. Set to 0 to
@@ -856,7 +847,7 @@ function EnginesTab() {
         loading={saving}
         icon={<Save className="w-4 h-4" />}
       >
-        Save Limits
+        Save limits
       </Button>
 
     </div>
@@ -935,11 +926,11 @@ function DesignSystemModal({
   ];
 
   return (
-    <Modal open={open} onClose={onClose} title="Design System" size="xl">
+    <Modal open={open} onClose={onClose} title="Design system" size="xl">
       <div className="space-y-10">
-        <DesignSystemSection title="Color Palette">
+        <DesignSystemSection title="Color palette">
           <Card>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-text-3 mb-3">
+            <h4 className="text-sm font-semibold text-text-1 mb-3">
               Surfaces
             </h4>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
@@ -948,14 +939,14 @@ function DesignSystemModal({
               <ColorSwatch name="surface-2" className="bg-surface-2" />
               <ColorSwatch name="surface-3" className="bg-surface-3" />
             </div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-text-3 mb-3">
+            <h4 className="text-sm font-semibold text-text-1 mb-3">
               Borders
             </h4>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
               <ColorSwatch name="border-0" className="bg-border-0" />
               <ColorSwatch name="border-1" className="bg-border-1" />
             </div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-text-3 mb-3">
+            <h4 className="text-sm font-semibold text-text-1 mb-3">
               Text
             </h4>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
@@ -964,7 +955,7 @@ function DesignSystemModal({
               <ColorSwatch name="text-2" className="bg-text-2" />
               <ColorSwatch name="text-3" className="bg-text-3" />
             </div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-text-3 mb-3">
+            <h4 className="text-sm font-semibold text-text-1 mb-3">
               Accent & Danger
             </h4>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1012,7 +1003,7 @@ function DesignSystemModal({
 
         <DesignSystemSection title="Buttons">
           <Card>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-text-3 mb-3">
+            <h4 className="text-sm font-semibold text-text-1 mb-3">
               Variants
             </h4>
             <div className="flex flex-wrap gap-3 mb-6">
@@ -1021,7 +1012,7 @@ function DesignSystemModal({
               <Button variant="danger">Danger</Button>
               <Button variant="ghost">Ghost</Button>
             </div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-text-3 mb-3">
+            <h4 className="text-sm font-semibold text-text-1 mb-3">
               Sizes
             </h4>
             <div className="flex flex-wrap items-center gap-3 mb-6">
@@ -1029,28 +1020,28 @@ function DesignSystemModal({
               <Button size="md">Medium</Button>
               <Button size="lg">Large</Button>
             </div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-text-3 mb-3">
+            <h4 className="text-sm font-semibold text-text-1 mb-3">
               States
             </h4>
             <div className="flex flex-wrap items-center gap-3">
-              <Button icon={<Plus className="w-4 h-4" />}>With Icon</Button>
+              <Button icon={<Plus className="w-4 h-4" />}>With icon</Button>
               <Button loading>Loading</Button>
               <Button disabled>Disabled</Button>
             </div>
           </Card>
         </DesignSystemSection>
 
-        <DesignSystemSection title="Form Inputs">
+        <DesignSystemSection title="Form inputs">
           <Card>
             <div className="space-y-4 max-w-sm">
               <Input
-                label="Text Input"
+                label="Text input"
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
                 placeholder="Enter some text..."
               />
               <Input
-                label="With Error"
+                label="With error"
                 value=""
                 onChange={() => {}}
                 placeholder="Invalid input"
@@ -1077,7 +1068,7 @@ function DesignSystemModal({
           </Card>
         </DesignSystemSection>
 
-        <DesignSystemSection title="Status Badges">
+        <DesignSystemSection title="Status badges">
           <Card>
             <div className="flex flex-wrap gap-3">
               <StatusBadge status="ready" />
@@ -1091,7 +1082,7 @@ function DesignSystemModal({
           </Card>
         </DesignSystemSection>
 
-        <DesignSystemSection title="Data Table">
+        <DesignSystemSection title="Data table">
           <Card padding={false}>
             <DataTable
               columns={[
@@ -1128,12 +1119,12 @@ function DesignSystemModal({
           </Card>
         </DesignSystemSection>
 
-        <DesignSystemSection title="Other Components">
+        <DesignSystemSection title="Other components">
           <Card>
             <div className="space-y-6">
               <div>
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-text-3 mb-3">
-                  Empty State
+                <h4 className="text-sm font-semibold text-text-1 mb-3">
+                  Empty state
                 </h4>
                 <EmptyState
                   icon={<FileText className="w-8 h-8" />}
@@ -1142,14 +1133,14 @@ function DesignSystemModal({
                 />
               </div>
               <div>
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-text-3 mb-3">
-                  Loading Spinner
+                <h4 className="text-sm font-semibold text-text-1 mb-3">
+                  Loading spinner
                 </h4>
                 <LoadingSpinner message="Loading data..." />
               </div>
               <div>
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-text-3 mb-3">
-                  Toast Notifications
+                <h4 className="text-sm font-semibold text-text-1 mb-3">
+                  Toast notifications
                 </h4>
                 <div className="flex flex-wrap gap-3">
                   <Button
@@ -1453,7 +1444,7 @@ function DesignTab() {
 
       <Card>
         <h3 className="text-sm font-semibold text-text-1 mb-1">
-          Background Image
+          Background image
         </h3>
         <p className="text-xs text-text-3 mb-4">
           Set a background image for the entire UI, or none.
@@ -1521,7 +1512,7 @@ function DesignTab() {
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-sm font-semibold text-text-1">
-              Toolbar Mascot
+              Toolbar mascot
             </h3>
             <p className="text-xs text-text-3 mt-0.5">
               Show the cat mascot in the header toolbar.
@@ -1571,7 +1562,7 @@ function DesignTab() {
       </Card>
 
       <Card>
-        <h3 className="text-sm font-semibold text-text-1 mb-1">Text Size</h3>
+        <h3 className="text-sm font-semibold text-text-1 mb-1">Text size</h3>
         <p className="text-xs text-text-3 mb-4">
           Adjust the overall UI zoom level.
         </p>
@@ -1612,7 +1603,7 @@ function DesignTab() {
           loading={saving}
           icon={<Save className="w-4 h-4" />}
         >
-          Save Design
+          Save design
         </Button>
         <Button
           variant="secondary"
@@ -1626,7 +1617,7 @@ function DesignTab() {
           onClick={() => setDesignSystemOpen(true)}
           icon={<SwatchBook className="w-4 h-4" />}
         >
-          Design System
+          Design system
         </Button>
       </div>
 
@@ -1685,14 +1676,6 @@ function DangerTab() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3 p-4 rounded-lg bg-red-500/5 border border-red-500/20">
-        <AlertTriangle className="w-5 h-5 text-red-400 flex-shrink-0" />
-        <p className="text-sm text-red-400">
-          Actions on this page are permanent and cannot be undone. Please
-          proceed with caution.
-        </p>
-      </div>
-
       <Card>
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-lg bg-red-500/10 flex items-center justify-center flex-shrink-0 mt-0.5">
@@ -1700,12 +1683,11 @@ function DangerTab() {
           </div>
           <div>
             <h3 className="text-sm font-semibold text-text-1">
-              Delete All Data
+              Delete all data
             </h3>
             <p className="text-xs text-text-3 mt-1">
-              Remove all schedules, logs, context, tasks, chat history, and
-              agent roles. Your account will remain intact but all application
-              data will be permanently erased.
+              Erases every chat, task, schedule, log and agent. You stay signed
+              in. This can't be undone.
             </p>
             <Button
               variant="danger"
@@ -1713,7 +1695,7 @@ function DangerTab() {
               onClick={() => setShowDeleteData(true)}
               className="mt-3"
             >
-              Delete Data
+              Delete data
             </Button>
           </div>
         </div>
@@ -1726,12 +1708,11 @@ function DangerTab() {
           </div>
           <div>
             <h3 className="text-sm font-semibold text-text-1">
-              Delete Account
+              Delete account
             </h3>
             <p className="text-xs text-text-3 mt-1">
-              Permanently delete your account, all data, and reset the entire
-              OpenPaw instance. You will be logged out and redirected to the
-              setup page.
+              Erases everything, including your login, and starts OpenPaw
+              fresh from setup. This can't be undone.
             </p>
             <Button
               variant="danger"
@@ -1739,7 +1720,7 @@ function DangerTab() {
               onClick={() => setShowDeleteAccount(true)}
               className="mt-3"
             >
-              Delete Account
+              Delete account
             </Button>
           </div>
         </div>
@@ -1751,7 +1732,7 @@ function DangerTab() {
           setShowDeleteData(false);
           setDeleteDataConfirm("");
         }}
-        title="Delete All Data"
+        title="Delete all data"
         size="sm"
       >
         <div className="space-y-4">
@@ -1791,7 +1772,7 @@ function DangerTab() {
               disabled={deleteDataConfirm !== "DELETE"}
               icon={<Trash2 className="w-4 h-4" />}
             >
-              Delete All Data
+              Delete all data
             </Button>
           </div>
         </div>
@@ -1803,7 +1784,7 @@ function DangerTab() {
           setShowDeleteAccount(false);
           setDeleteAccountConfirm("");
         }}
-        title="Delete Account"
+        title="Delete account"
         size="sm"
       >
         <div className="space-y-4">
@@ -1843,7 +1824,7 @@ function DangerTab() {
               disabled={deleteAccountConfirm !== "DELETE"}
               icon={<Skull className="w-4 h-4" />}
             >
-              Delete Account
+              Delete account
             </Button>
           </div>
         </div>
@@ -1862,7 +1843,6 @@ export function Settings() {
     keyboard: <KeyboardTab />,
     notifications: <NotificationsTab />,
     engines: <EnginesTab />,
-    dreaming: <Dreaming />,
     design: <DesignTab />,
     danger: <DangerTab />,
   };

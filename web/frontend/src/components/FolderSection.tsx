@@ -22,7 +22,7 @@ export function FolderSection({ name, count, children, defaultOpen = true }: Fol
         ) : (
           <ChevronRight className="w-3.5 h-3.5 text-text-3" />
         )}
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-text-3 group-hover:text-text-2 transition-colors">
+        <span className="text-xs font-semibold text-text-2 group-hover:text-text-2 transition-colors">
           {name || 'Unfiled'}
         </span>
         <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-surface-2 text-text-3">

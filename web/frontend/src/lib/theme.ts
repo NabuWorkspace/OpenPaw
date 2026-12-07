@@ -86,6 +86,37 @@ function oklchHex(L: number, C: number, h: number): string {
   return rgbToHex(r, g, b);
 }
 
+function relLum(hex: string): number {
+  const [r, g, b] = hexToRgb(hex).map(srgbToLinear);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [relLum(a), relLum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function mixHex(a: string, b: string, t: number): string {
+  const ca = hexToRgb(a);
+  const cb = hexToRgb(b);
+  return '#' + ca.map((v, i) => Math.round((v + (cb[i] - v) * t) * 255).toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Nudges the muted text colours toward the main text colour until they are
+ * readable on the panel surface (secondary 4.5:1, tertiary 3.5:1). Older saved
+ * themes stored greys that were too faint; this fixes them without a resave.
+ */
+export function withReadableText<T extends { text_0: string; text_2: string; text_3: string; surface_2: string }>(cfg: T): T {
+  const lift = (fg: string, min: number) => {
+    if (!/^#[0-9a-f]{6}$/i.test(fg) || !/^#[0-9a-f]{6}$/i.test(cfg.surface_2) || !/^#[0-9a-f]{6}$/i.test(cfg.text_0)) return fg;
+    let out = fg;
+    for (let t = 0.05; contrast(out, cfg.surface_2) < min && t <= 1; t += 0.05) out = mixHex(fg, cfg.text_0, t);
+    return out;
+  };
+  return { ...cfg, text_2: lift(cfg.text_2, 4.5), text_3: lift(cfg.text_3, 3.5) };
+}
+
 export function generateTheme(input: ThemeInput): DesignConfig {
   const [r, g, b] = hexToRgb(input.accent);
   const [accentL, accentC, accentH] = rgbToOklch(r, g, b);

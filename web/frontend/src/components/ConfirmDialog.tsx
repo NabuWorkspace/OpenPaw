@@ -49,7 +49,7 @@ export function ConfirmDialog({
       </div>
 
       <div className="flex justify-end gap-2 mt-5">
-        <Button variant="secondary" onClick={onCancel} disabled={busy}>
+        <Button variant="secondary" onClick={onCancel} disabled={busy} autoFocus>
           {cancelLabel}
         </Button>
         <Button

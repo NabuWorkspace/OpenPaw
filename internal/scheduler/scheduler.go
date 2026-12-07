@@ -273,6 +273,10 @@ func (s *Scheduler) fileReport(cfg ScheduleConfig, execID, status, output, errSt
 	if s.notifyFn == nil {
 		return
 	}
+	// A routine check with nothing to say files nothing (see QuietRunToken).
+	if status == "success" && strings.Trim(strings.TrimSpace(output), "*`.") == "NOTHING_TO_REPORT" {
+		return
+	}
 
 	// Prefer the agent's display name — "Research Assistant reported back" reads
 	// like mail from a colleague, which is how the Inbox presents it.

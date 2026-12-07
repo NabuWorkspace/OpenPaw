@@ -21,13 +21,10 @@ import (
 	"github.com/openpaw/openpaw/internal/auth"
 	"github.com/openpaw/openpaw/internal/config"
 	"github.com/openpaw/openpaw/internal/database"
-	"github.com/openpaw/openpaw/internal/dreaming"
 	"github.com/openpaw/openpaw/internal/handlers"
-	"github.com/openpaw/openpaw/internal/heartbeat"
 	llm "github.com/openpaw/openpaw/internal/llm"
 	"github.com/openpaw/openpaw/internal/logger"
 	"github.com/openpaw/openpaw/internal/mcp"
-	"github.com/openpaw/openpaw/internal/memory"
 	"github.com/openpaw/openpaw/internal/models"
 	"github.com/openpaw/openpaw/internal/netutil"
 	"github.com/openpaw/openpaw/internal/platform"
@@ -216,20 +213,7 @@ func main() {
 	}
 	agentMgr.NotifyFn = notifyFn
 
-	// Create memory manager
-	memoryMgr := memory.NewManager(cfg.DataDir)
-	agentMgr.MemoryMgr = memoryMgr
-
-	// Create dreaming manager — per-reply memory capture plus the scheduled
-	// consolidation pass. Runs on the gateway model, hence agentMgr.
-	dreamingMgr := dreaming.New(db, memoryMgr, agentMgr, broadcastFn)
-	dreamingMgr.SetNotifyFunc(notifyFn)
-	dreamingMgr.LoadConfig()
-
-	// Create heartbeat manager (broadcast will be wired after wsHub is available)
-	heartbeatMgr := heartbeat.New(db, agentMgr, broadcastFn, cfg.DataDir)
-	heartbeatMgr.LoadConfig()
-	heartbeatMgr.ReapOrphanedExecutions()
+	agents.ArchiveLegacyKnowledge(db, cfg.DataDir)
 
 	// Wire scheduler dependencies and load schedules
 	sched.SetPromptSender(agentMgr)
@@ -283,29 +267,20 @@ func main() {
 
 	// Create server
 	srv := server.New(server.Config{
-		DB:           db,
-		Auth:         authService,
-		Scheduler:    sched,
-		AgentMgr:     agentMgr,
-		HeartbeatMgr: heartbeatMgr,
-		MemoryMgr:    memoryMgr,
-		DreamingMgr:  dreamingMgr,
-		Providers:    providerRouter,
-		MCPRegistry:  mcpRegistry,
-		FrontendFS:   frontendFS,
-		DataDir:      cfg.DataDir,
-		Port:         cfg.Port,
+		DB:          db,
+		Auth:        authService,
+		Scheduler:   sched,
+		AgentMgr:    agentMgr,
+		Providers:   providerRouter,
+		MCPRegistry: mcpRegistry,
+		FrontendFS:  frontendFS,
+		DataDir:     cfg.DataDir,
+		Port:        cfg.Port,
 	})
 	wsHub = srv.WSHub
 
 	// Start WebSocket hub
 	go srv.WSHub.Run()
-
-	// Start heartbeat manager
-	heartbeatMgr.Start()
-
-	// Start dreaming (registers the cron only when enabled)
-	dreamingMgr.Start()
 
 	// Check if setup is needed
 	hasAdmin, err := db.HasAdminUser()
@@ -388,17 +363,8 @@ func main() {
 	<-done
 	logger.Shutdown("Shutting down server...")
 
-	// Shut down heartbeat manager
-	heartbeatMgr.Stop()
-
-	// Shut down dreaming
-	dreamingMgr.Stop()
-
 	// Shut down agents
 	agentMgr.Shutdown()
-
-	// Close memory databases
-	memoryMgr.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

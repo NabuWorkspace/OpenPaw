@@ -8,19 +8,18 @@ import {
   Clock,
   FileText,
   Settings,
-  Heart,
   ListTodo,
   ChevronDown,
   ChevronsUpDown,
   Check,
   Plus,
   MoreHorizontal,
-  Cpu,
   ImagePlus,
   Settings2,
   Trash2,
   Brain,
-  BookOpen,
+  FolderOpen,
+  Users,
   Loader2,
 } from "lucide-react";
 import { api, type WSMessage } from "../lib/api";
@@ -53,7 +52,7 @@ type NavItem = {
 };
 type NavGroup = { items: NavItem[] };
 
-// The places you go all day sit at the top level. Knowledge and configuration
+// The places you go all day sit at the top level. Team and configuration
 // screens are folded into named groups so the primary nav stays short.
 const navGroups: NavGroup[] = [
   {
@@ -64,15 +63,11 @@ const navGroups: NavGroup[] = [
   },
 ];
 
-const knowledgeItems: NavItem[] = [
-  { to: "/knowledge-base", icon: BookOpen, label: "Context" },
-  { to: "/todo-lists", icon: ListTodo, label: "Tasks" },
-];
-
-const systemItems: NavItem[] = [
+const teamItems: NavItem[] = [
   { to: "/agents", icon: Bot, label: "Agents" },
+  { to: "/files", icon: FolderOpen, label: "Files" },
+  { to: "/todo-lists", icon: ListTodo, label: "Tasks" },
   { to: "/scheduler", icon: Clock, label: "Scheduler" },
-  { to: "/heartbeat", icon: Heart, label: "Heartbeat" },
 ];
 
 const moreItems: NavItem[] = [
@@ -266,7 +261,7 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
           className={`absolute z-50 rounded-lg border border-border-0 bg-surface-1 shadow-xl py-1 ${collapsed ? "left-full top-1 ml-2 w-52" : "left-2 right-2 top-full mt-1"}`}
           role="menu"
         >
-          <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-text-3">
+          <p className="px-3 py-1 text-xs font-semibold text-text-2">
             Workspaces
           </p>
           <div className="max-h-[400px] overflow-y-auto">
@@ -414,7 +409,7 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
 }
 
 /**
- * A collapsible nav group ("Knowledge", "System", "More").
+ * A collapsible nav group ("Team", "More").
  *
  * Collapsed sidebar has no room for a label, so the group flattens to its icons
  * — the disclosure only exists to save vertical space, which is not the
@@ -425,15 +420,17 @@ function NavGroupNav({
   icon: GroupIcon,
   items,
   collapsed,
+  defaultOpen = false,
 }: {
   label: string;
   icon: typeof LayoutDashboard;
   items: NavItem[];
   collapsed: boolean;
+  defaultOpen?: boolean;
 }) {
   const location = useLocation();
   const hasActive = items.some((i) => location.pathname === i.to);
-  const [open, setOpen] = useState(hasActive);
+  const [open, setOpen] = useState(hasActive || defaultOpen);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -457,7 +454,7 @@ function NavGroupNav({
             }
           >
             <item.icon className="flex-shrink-0 w-5 h-5" />
-            {!collapsed && <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks').replace('knowledge-base', 'context')} />}
+            {!collapsed && <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks')} />}
           </NavLink>
         ))}
       </div>
@@ -499,7 +496,7 @@ function NavGroupNav({
             >
               <item.icon className="flex-shrink-0 w-4 h-4" />
               <span>{item.label}</span>
-              <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks').replace('knowledge-base', 'context')} />
+              <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks')} />
             </NavLink>
           ))}
         </div>
@@ -605,15 +602,14 @@ export function Sidebar({ collapsed }: SidebarProps) {
                     </span>
                   )}
                   {!collapsed && (
-                    <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks').replace('knowledge-base', 'context')} />
+                    <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks')} />
                   )}
                 </NavLink>
               ))}
             </div>
           </div>
         ))}
-        <NavGroupNav label="Knowledge" icon={BookOpen} items={knowledgeItems} collapsed={collapsed} />
-        <NavGroupNav label="System" icon={Cpu} items={systemItems} collapsed={collapsed} />
+        <NavGroupNav label="Team" icon={Users} items={teamItems} collapsed={collapsed} defaultOpen />
         <NavGroupNav label="More" icon={MoreHorizontal} items={moreItems} collapsed={collapsed} />
       </nav>
 

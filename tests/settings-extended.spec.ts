@@ -99,8 +99,8 @@ test.describe('Settings — Danger tab', () => {
 
     await page.getByRole('tab', { name: 'Danger' }).click();
 
-    // Warning banner
-    await expect(page.getByText('Actions on this page are permanent')).toBeVisible({ timeout: 8_000 });
+    // Irreversible warning
+    await expect(page.getByText("This can't be undone.").first()).toBeVisible({ timeout: 8_000 });
 
     // Delete All Data section
     await expect(page.getByText('Delete All Data')).toBeVisible();
@@ -195,7 +195,7 @@ test.describe('Settings — Profile tab', () => {
 
     // All three password fields should be present
     await expect(page.getByLabel('Current Password')).toBeVisible();
-    await expect(page.getByLabel('New Password', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('New password', { exact: true })).toBeVisible();
     await expect(page.getByLabel('Confirm New Password')).toBeVisible();
 
     // Update Password button should be disabled when fields are empty
@@ -210,7 +210,7 @@ test.describe('Settings — Profile tab', () => {
 
     // Fill in mismatched passwords
     await page.getByLabel('Current Password').fill(TEST_USER.password);
-    await page.getByLabel('New Password', { exact: true }).fill('Mismatch1234');
+    await page.getByLabel('New password', { exact: true }).fill('Mismatch1234');
     await page.getByLabel('Confirm New Password').fill('Different5678');
 
     // Click Update Password
@@ -236,9 +236,10 @@ test.describe('Settings — tab navigation', () => {
     await page.waitForLoadState('networkidle');
 
     const tabNames = [
-      'Profile', 'General', 'Engines', 'Dreaming', 'Design',
+      'Profile', 'General', 'Engines', 'Design',
       'Keyboard', 'Notifications', 'Danger',
     ];
+    await expect(page.getByRole('tab', { name: 'Dreaming' })).toHaveCount(0);
 
     for (const tabName of tabNames) {
       await page.getByRole('tab', { name: tabName }).click();

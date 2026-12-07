@@ -18,9 +18,6 @@ export interface ChatThread {
   /** Pinned threads are archived: read-only, with a long-form summary. */
   pinned?: boolean;
   pin_summary?: string;
-  /** An agent has read this chat for memory during a dream. */
-  dreamed?: boolean;
-  dreamed_at?: string;
   created_at: string;
   updated_at: string;
   message_count: number;
@@ -94,35 +91,10 @@ export interface AgentRole {
   sort_order: number;
   is_preset: boolean;
   identity_initialized: boolean;
-  heartbeat_enabled: boolean;
-  /** Heartbeat overrides. 0 = inherit the global heartbeat setting. */
-  heartbeat_interval_sec: number;
-  heartbeat_max_turns: number;
-  heartbeat_timeout_sec: number;
   library_slug: string;
   library_version: string;
   folder: string;
   workspace_id?: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface MemoryFile {
-  name: string;
-  size: number;
-  updated_at: string;
-}
-
-export interface MemoryItem {
-  id: string;
-  content: string;
-  summary: string;
-  category: string;
-  importance: number;
-  source: string;
-  tags: string;
-  access_count: number;
-  archived: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -236,38 +208,6 @@ export interface DesignConfig {
   bg_image: string;
 }
 
-// Context types
-export interface ContextFolder {
-  id: string;
-  parent_id?: string;
-  name: string;
-  sort_order: number;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface ContextFile {
-  id: string;
-  folder_id?: string;
-  name: string;
-  filename: string;
-  mime_type: string;
-  size_bytes: number;
-  is_about_you: boolean;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface ContextTreeNode extends ContextFolder {
-  children: ContextTreeNode[];
-  files: ContextFile[];
-}
-
-export interface ContextTree {
-  folders: ContextTreeNode[];
-  files: ContextFile[];
-}
-
 export interface ChatAttachment {
   id: string;
   message_id: string;
@@ -298,62 +238,6 @@ export interface AppNotification {
   read: boolean;
   dismissed: boolean;
   created_at: string;
-}
-
-export interface HeartbeatExecution {
-  id: string;
-  agent_role_slug: string;
-  status: 'running' | 'completed' | 'failed' | 'skipped';
-  actions_taken: string;
-  output: string;
-  error: string;
-  cost_usd: number;
-  input_tokens: number;
-  output_tokens: number;
-  started_at: string;
-  finished_at: string | null;
-}
-
-export interface HeartbeatConfig {
-  heartbeat_enabled: string;
-  heartbeat_interval_sec: string;
-  heartbeat_timezone: string;
-  heartbeat_active_start: string;
-  heartbeat_active_end: string;
-}
-
-/** Dreaming: scheduled memory consolidation. Values are strings because the
-    settings table stores everything as text, matching HeartbeatConfig. */
-export interface DreamingConfig {
-  dreaming_enabled: string;
-  dreaming_cron: string;
-  dreaming_max_threads: string;
-  dreaming_review_limit: string;
-  dreaming_reflex_enabled: string;
-  /** Read-only, server-computed. Empty when dreaming is disabled. */
-  dreaming_next_run: string;
-  dreaming_running: string;
-}
-
-export interface DreamRun {
-  id: string;
-  agent_role_slug: string;
-  agent_name: string;
-  status: string;
-  threads_scanned: number;
-  facts_found: number;
-  memories_added: number;
-  memories_updated: number;
-  memories_pruned: number;
-  summary: string;
-  error: string;
-  started_at: string;
-  finished_at?: string;
-}
-
-export interface HeartbeatExecutionPage {
-  items: HeartbeatExecution[];
-  total: number;
 }
 
 export interface SubAgentTask {
@@ -448,6 +332,8 @@ export interface WorkspaceDirectory {
   id: string;
   path: string;
   label: string;
+  /** Agent slug when this is an agent's own folder. */
+  agent?: string;
   missing?: boolean;
   files: WorkspaceFileNode[];
 }

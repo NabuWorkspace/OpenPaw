@@ -344,24 +344,10 @@ func (h *ChatHandler) handleRoleChatWithDepth(ctx context.Context, threadID, con
 		}
 	}
 
-	// Inject About You context from context files
-	aboutYou := GetAboutYouContent(h.db, h.dataDir)
-	if aboutYou != "" {
-		systemPrompt += "\n\n## USER CONTEXT (About You)\n" + aboutYou
-	}
-
 	// Inject thread member awareness so agents know who else is in the conversation
 	memberContext := h.buildThreadMemberContext(threadID, agentRoleSlug)
 	if memberContext != "" {
 		systemPrompt += "\n\n" + memberContext
-	}
-
-	// Inject SQLite memory into system prompt (mirrors heartbeat.go behavior)
-	if h.agentManager.MemoryMgr != nil {
-		h.agentManager.MemoryMgr.EnsureMigrated(agentRoleSlug)
-		if memSection := h.agentManager.MemoryMgr.BuildMemoryPromptSection(agentRoleSlug); memSection != "" {
-			systemPrompt += "\n\n---\n\n" + memSection
-		}
 	}
 
 	// Fetch thread history for multi-turn context (excludes current message)
@@ -407,18 +393,6 @@ func (h *ChatHandler) handleRoleChatWithDepth(ctx context.Context, threadID, con
 		outTok = int(usage.OutputTokens)
 	}
 	responseMessageID := h.saveAssistantMessage(threadID, agentRoleSlug, response, costUSD, inTok, outTok, widgetJSON, "", toolCallsJSON)
-
-	// Look over the exchange for anything worth remembering.
-	//
-	// Detached and after the save, because it must not delay or endanger a reply
-	// that is already correct: agents in practice almost never call memory_save
-	// mid-turn, so without this pass an agent's memory stays empty however much
-	// its prompt encourages it. `content` is passed rather than msgContent —
-	// the [msg_id:…] prefix is plumbing for the reaction tools, not something to
-	// commit to memory.
-	if h.Reflector != nil {
-		go h.Reflector.Reflect(agentRoleSlug, content, response)
-	}
 
 	h.agentManager.ClearStreamState(threadID)
 

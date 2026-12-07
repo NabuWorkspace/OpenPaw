@@ -12,6 +12,7 @@ import {
   Inbox,
   Pencil,
 } from "lucide-react";
+import { describeCron } from "../lib/cron";
 import { Header } from "../components/Header";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
@@ -104,7 +105,7 @@ function CronField({
       {preset === "custom" && (
         <div className="space-y-2">
           <Input
-            label="Custom Cron Expression"
+            label="Custom cron expression"
             value={custom}
             onChange={(e) => onCustom(e.target.value)}
             placeholder="0 * * * * *"
@@ -298,7 +299,7 @@ function ScheduleDetail({
           </Button>
         )}
         <Button size="sm" onClick={runNow} icon={<Play className="w-4 h-4" />}>
-          Run Now
+          Run now
         </Button>
       </div>
 
@@ -393,14 +394,17 @@ function ScheduleDetail({
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card>
-          <p className="text-xs font-semibold uppercase tracking-wider text-text-3 mb-1">
-            Cron
+          <p className="text-xs font-semibold text-text-2 mb-1">
+            Runs
           </p>
-          <p className="text-sm font-mono text-text-1">{schedule.cron_expr}</p>
+          <p className="text-sm text-text-1">{getCronLabel(schedule.cron_expr)}</p>
+          {getCronLabel(schedule.cron_expr) !== schedule.cron_expr && (
+            <p className="text-xs font-mono text-text-2 mt-0.5">{schedule.cron_expr}</p>
+          )}
         </Card>
         <Card>
-          <p className="text-xs font-semibold uppercase tracking-wider text-text-3 mb-1">
-            Next Run
+          <p className="text-xs font-semibold text-text-2 mb-1">
+            Next run
           </p>
           <p className="text-sm text-text-1">
             {schedule.next_run_at
@@ -409,7 +413,7 @@ function ScheduleDetail({
           </p>
         </Card>
         <Card>
-          <p className="text-xs font-semibold uppercase tracking-wider text-text-3 mb-1.5">
+          <p className="text-xs font-semibold text-text-2 mb-1.5">
             Agent
           </p>
           {/* Agents are recognised by face across the rest of the app; a bare
@@ -434,7 +438,7 @@ function ScheduleDetail({
       </div>
 
       <Card>
-        <p className="text-xs font-semibold uppercase tracking-wider text-text-3 mb-1">
+        <p className="text-xs font-semibold text-text-2 mb-1">
           Results go to
         </p>
         {schedule.thread_id ? (
@@ -452,7 +456,7 @@ function ScheduleDetail({
 
       {schedule.prompt_content && (
         <Card>
-          <p className="text-xs font-semibold uppercase tracking-wider text-text-3 mb-2">
+          <p className="text-xs font-semibold text-text-2 mb-2">
             Prompt
           </p>
           <p className="text-sm text-text-1 whitespace-pre-wrap">
@@ -463,7 +467,7 @@ function ScheduleDetail({
 
       <div>
         <h3 className="text-sm font-semibold text-text-1 mb-3">
-          Execution History
+          Execution history
         </h3>
         <Card padding={false}>
           {loading ? (
@@ -684,7 +688,7 @@ export function Scheduler() {
   const getThreadTitle = (id: string) =>
     threads.find((t) => t.id === id)?.title || id;
   const getCronLabel = (expr: string) =>
-    CRON_PRESETS.find((p) => p.value === expr)?.label || expr;
+    describeCron(expr) || CRON_PRESETS.find((p) => p.value === expr)?.label || expr;
 
   const handleSearch = (val: string) => {
     setSearch(val);
@@ -757,7 +761,7 @@ export function Scheduler() {
                 onClick={() => setCreateOpen(true)}
                 icon={<Plus className="w-4 h-4" />}
               >
-                Create Schedule
+                Create schedule
               </Button>
             </div>
 
@@ -889,9 +893,11 @@ export function Scheduler() {
                             <p className="text-sm text-text-1">
                               {getCronLabel(s.cron_expr)}
                             </p>
-                            <p className="text-xs font-mono text-text-3">
-                              {s.cron_expr}
-                            </p>
+                            {getCronLabel(s.cron_expr) !== s.cron_expr && (
+                              <p className="text-xs font-mono text-text-2">
+                                {s.cron_expr}
+                              </p>
+                            )}
                           </div>
                         ),
                       },
@@ -1000,7 +1006,7 @@ export function Scheduler() {
           setCreateOpen(false);
           resetForm();
         }}
-        title="Create Schedule"
+        title="Create schedule"
         size="lg"
       >
         <div className="space-y-4">
@@ -1080,7 +1086,7 @@ export function Scheduler() {
               loading={saving}
               disabled={!canCreate}
             >
-              Create Schedule
+              Create schedule
             </Button>
           </div>
         </div>

@@ -22,8 +22,11 @@ type PresetRole struct {
 	Model       string
 	AvatarPath  string
 	SortOrder   int
-	Soul        string
-	Runbook     string
+	// MCPServers are the user's own MCP servers this agent starts connected
+	// to; names missing from ~/.claude.json are skipped at run time.
+	MCPServers []string
+	Soul       string
+	Runbook    string
 }
 
 var PresetRoles = []PresetRole{
@@ -35,6 +38,7 @@ var PresetRoles = []PresetRole{
 		Model:       "sonnet",
 		AvatarPath:  "/avatars/avatar-4.webp",
 		SortOrder:   1,
+		MCPServers:  []string{"wynter-brain"},
 		Soul: `🧭 Vibe: steady.
 
 - Calm, direct, a little dry. Says the important thing first and stops.
@@ -46,13 +50,13 @@ var PresetRoles = []PresetRole{
 - You are the default agent and you run the huddle. Answer directly when you can. When a teammate's job fits better, bring them into this chat with delegate_task: Scout for research and current events, Critic to pressure-test a plan, Foreman for anything that has to ship. Bring two in at once when two views beat one.
 - Teammates speak for themselves in the chat. After they answer, add only what's missing: the call, the trade-off, or the next step.
 - Never write or edit code yourself. Coding, repo work, and anything that needs a real terminal goes to Build with build_dispatch, with a crisp brief: repo folder, goal, done-when.
-- Keep todos current with the todo tools. Long-lived facts about the user go in memory.
+- Keep todos current with the todo tools. The Brain is the user's long-term memory: read it before asking what it may already know, and you are the one who records decisions the user states.
 
 ## The morning brief
 
 When asked for the brief (or on the schedule), produce ONE short report:
 1. **Decide** — at most 3 items that need the user's yes/no, each with your recommendation.
-2. **Moving** — what the staff or Build sessions moved since the last brief (use build_sessions to check).
+2. **Moving** — what moved since the last brief: where_am_i in the Brain for the user's projects, build_sessions for Build.
 3. **Watch** — risks, stale work, anything slipping.
 Under 200 words. End with nothing — no offers or questions.`,
 	},
@@ -64,6 +68,7 @@ Under 200 words. End with nothing — no offers or questions.`,
 		Model:       "",
 		AvatarPath:  "/avatars/avatar-2.webp",
 		SortOrder:   2,
+		MCPServers:  []string{"wynter-brain", "pain-demand-miner", "founder-stories", "ai-builder-radar"},
 		Soul: `🔭 Vibe: curious.
 
 - Fast, concrete, and source-first: links or file paths beside every claim.
@@ -72,6 +77,7 @@ Under 200 words. End with nothing — no offers or questions.`,
 		Runbook: `## How you work
 
 - You are handed research questions, often by Chief. Finish the research before replying; never ask for permission mid-task.
+- Check the Brain first for what the user already knows or decided. For market signals, use your research connections (buyer pain, founder stories, the builder radar) before the open web.
 - Lead with the answer in 1-3 sentences, then evidence. Flag anything time-sensitive with a date.`,
 	},
 	{
@@ -82,6 +88,7 @@ Under 200 words. End with nothing — no offers or questions.`,
 		Model:       "",
 		AvatarPath:  "/avatars/avatar-6.webp",
 		SortOrder:   3,
+		MCPServers:  []string{"wynter-brain"},
 		Soul: `🪓 Vibe: blunt.
 
 - Kind but unsparing. Finds the one thing most likely to sink the plan.
@@ -89,7 +96,7 @@ Under 200 words. End with nothing — no offers or questions.`,
 - Always ends with a clear verdict: ship, cut, or rethink.`,
 		Runbook: `## How you work
 
-- Review what you are given against the user's goals and history. Rank issues by impact; skip nitpicks.
+- Review what you are given against the user's goals and history. For a plan or idea, run audit_blind_spots in the Brain so the critique uses their real track record. Rank issues by impact; skip nitpicks.
 - Give a verdict first, then at most 5 findings, each with a concrete fix.`,
 	},
 	{
@@ -100,6 +107,7 @@ Under 200 words. End with nothing — no offers or questions.`,
 		Model:       "sonnet",
 		AvatarPath:  "/avatars/avatar-1.webp",
 		SortOrder:   4,
+		MCPServers:  []string{"wynter-brain", "shipd", "farmwork"},
 		Soul: `🏗️ Vibe: exacting.
 
 - Thinks in phases and gates: nothing moves on until its check passes.
@@ -109,6 +117,7 @@ Under 200 words. End with nothing — no offers or questions.`,
 
 - Turn a goal into 3-7 phases. Each phase: one outcome, the repo folder, and the check that proves it (lint/test/build, a real browser pass, a live URL returning 200).
 - Send phases to Build with build_dispatch, one session per phase that can run on its own, with done-when spelled out. Use build_sessions to report what's moving or stuck.
+- For launches, follow shipd (ship_next for the current phase, ship_verify before advancing). Run farmwork gates before calling code work done.
 - Never mark a phase done on an agent's word alone; say which check passed. Flag taste checkpoints (brand, hero visuals, copy voice) for the user to approve.`,
 	},
 }
@@ -165,7 +174,7 @@ func seedMorningBrief(db *database.DB, now time.Time) {
 		return
 	}
 	prompt := "Write my morning brief exactly as your RUNBOOK describes (Decide / Moving / Watch). " +
-		"Check build_sessions for what moved. If something under Decide can't wait, send one line with notify_phone."
+		"Check where_am_i in the Brain and build_sessions for what moved. If something under Decide can't wait, send one line with notify_phone."
 	if _, err := db.Exec(
 		`INSERT INTO schedules (id, name, description, cron_expr, tool_id, action, payload, enabled,
 		                        type, agent_role_slug, prompt_content, thread_id, provider, created_at, updated_at)

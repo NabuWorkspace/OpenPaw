@@ -26,7 +26,7 @@ func BuildInboxToolDefs() []llm.ToolDef {
 					"search":      map[string]interface{}{"type": "string", "description": "Case-insensitive search across title, preview, full detail, and prompt"},
 					"status":      map[string]interface{}{"type": "string", "enum": []string{"active", "archived", "all"}, "default": "active"},
 					"unread_only": map[string]interface{}{"type": "boolean", "default": false},
-					"source_type": map[string]interface{}{"type": "string", "description": "Optional source filter such as schedule or heartbeat"},
+					"source_type": map[string]interface{}{"type": "string", "description": "Optional source filter such as schedule or agent"},
 					"limit":       map[string]interface{}{"type": "integer", "minimum": 1, "maximum": 500, "default": 50},
 				},
 			}),

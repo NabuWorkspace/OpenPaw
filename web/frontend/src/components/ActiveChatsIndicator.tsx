@@ -8,6 +8,7 @@
  */
 
 import { useState } from 'react';
+import { useLocation } from 'react-router';
 import { Loader2, Square } from 'lucide-react';
 import { api } from '../lib/api';
 import { jumpToWorkspace } from '../lib/jumpToWorkspace';
@@ -21,7 +22,11 @@ export function ActiveChatsIndicator() {
   // Stopping a chat hides its row immediately rather than waiting for the next
   // poll to confirm what the user just asked for.
   const [stopped, setStopped] = useState<string[]>([]);
-  const chats = active.filter(c => !stopped.includes(c.thread_id));
+  // The chat you're looking at already shows its own progress; listing it here
+  // too just covers the composer.
+  const { pathname } = useLocation();
+  const viewing = pathname.startsWith('/chat') ? localStorage.getItem('openpaw_active_thread') : null;
+  const chats = active.filter(c => !stopped.includes(c.thread_id) && c.thread_id !== viewing);
 
   useDockCount('chats', chats.length);
 

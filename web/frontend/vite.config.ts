@@ -7,7 +7,7 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': {
-        target: 'http://localhost:41295',
+        target: process.env.OPENPAW_API || 'http://localhost:41295',
         ws: true,
       },
     },

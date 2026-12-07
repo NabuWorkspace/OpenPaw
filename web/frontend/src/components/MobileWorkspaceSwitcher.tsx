@@ -110,7 +110,7 @@ export function MobileWorkspaceSwitcher() {
           className="absolute left-0 top-full mt-1 w-56 max-w-[calc(100vw-2rem)] rounded-lg border border-border-0 bg-surface-1 shadow-xl py-1 z-50"
           role="menu"
         >
-          <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-text-3">
+          <p className="px-3 py-1 text-xs font-semibold text-text-2">
             Workspaces
           </p>
           <div className="max-h-[50vh] overflow-y-auto">

@@ -13,12 +13,9 @@ import (
 	"github.com/openpaw/openpaw/internal/agents"
 	"github.com/openpaw/openpaw/internal/auth"
 	"github.com/openpaw/openpaw/internal/database"
-	"github.com/openpaw/openpaw/internal/dreaming"
 	"github.com/openpaw/openpaw/internal/handlers"
-	"github.com/openpaw/openpaw/internal/heartbeat"
 	llm "github.com/openpaw/openpaw/internal/llm"
 	"github.com/openpaw/openpaw/internal/mcp"
-	"github.com/openpaw/openpaw/internal/memory"
 	mw "github.com/openpaw/openpaw/internal/middleware"
 	"github.com/openpaw/openpaw/internal/scheduler"
 	ws "github.com/openpaw/openpaw/internal/websocket"
@@ -31,25 +28,19 @@ type Server struct {
 	Scheduler    *scheduler.Scheduler
 	WSHub        *ws.Hub
 	AgentManager *agents.Manager
-	HeartbeatMgr *heartbeat.Manager
-	MemoryMgr    *memory.Manager
-	DreamingMgr  *dreaming.Manager
 	FrontendFS   fs.FS
 }
 
 type Config struct {
-	DB           *database.DB
-	Auth         *auth.Service
-	Scheduler    *scheduler.Scheduler
-	AgentMgr     *agents.Manager
-	HeartbeatMgr *heartbeat.Manager
-	MemoryMgr    *memory.Manager
-	DreamingMgr  *dreaming.Manager
-	Providers    *llm.ProviderRouter
-	MCPRegistry  *mcp.Registry
-	FrontendFS   fs.FS
-	DataDir      string
-	Port         int
+	DB          *database.DB
+	Auth        *auth.Service
+	Scheduler   *scheduler.Scheduler
+	AgentMgr    *agents.Manager
+	Providers   *llm.ProviderRouter
+	MCPRegistry *mcp.Registry
+	FrontendFS  fs.FS
+	DataDir     string
+	Port        int
 }
 
 func New(cfg Config) *Server {
@@ -60,9 +51,6 @@ func New(cfg Config) *Server {
 		Scheduler:    cfg.Scheduler,
 		WSHub:        ws.NewHub(cfg.Auth),
 		AgentManager: cfg.AgentMgr,
-		HeartbeatMgr: cfg.HeartbeatMgr,
-		MemoryMgr:    cfg.MemoryMgr,
-		DreamingMgr:  cfg.DreamingMgr,
 		FrontendFS:   cfg.FrontendFS,
 	}
 
@@ -92,22 +80,11 @@ func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpR
 	automationHandler := handlers.NewAutomationHandler(s.DB)
 	agentRolesHandler := handlers.NewAgentRolesHandler(s.DB, dataDir, s.FrontendFS, s.AgentManager)
 	chatHandler := handlers.NewChatHandler(s.DB, s.AgentManager, dataDir)
-	// Per-reply memory capture. Set on the handler rather than passed to the
-	// constructor because the dreaming manager needs the agent manager, which
-	// this handler is itself built from. Guarded because assigning a nil
-	// *Manager would produce a non-nil interface holding nil, which every
-	// `!= nil` check downstream would wave through and then panic on.
-	if s.DreamingMgr != nil {
-		chatHandler.Reflector = s.DreamingMgr
-	}
 	contextHandler := handlers.NewContextHandler(s.DB, dataDir)
 	logsHandler := handlers.NewLogsHandler(s.DB)
 	settingsHandler := handlers.NewSettingsHandler(s.DB, s.AgentManager, providers, dataDir, port)
 	agentsHandler := handlers.NewAgentsHandler(s.DB, s.AgentManager)
 	systemHandler := handlers.NewSystemHandler(s.DB, dataDir, providers, port)
-	heartbeatHandler := handlers.NewHeartbeatHandler(s.DB, s.HeartbeatMgr)
-	memoryHandler := handlers.NewMemoryHandler(s.MemoryMgr)
-	dreamingHandler := handlers.NewDreamingHandler(s.DB, s.DreamingMgr)
 	todoListsHandler := handlers.NewTodoListsHandler(s.DB, dataDir, s.AgentManager)
 	workspacesHandler := handlers.NewWorkspacesHandler(s.DB, dataDir)
 	handlers.EnsureDefaultWorkspaceDir(dataDir)
@@ -151,20 +128,6 @@ func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpR
 
 		// Public uploaded avatar serving
 		r.Get("/uploads/avatars/{filename}", agentRolesHandler.ServeAvatar)
-
-		// Public uploaded background serving
-
-		// Public generated background serving (used as a CSS background-image,
-		// which sends no auth header)
-
-		// Public PixelLab sprite frame serving (rendered in <img> tags, like avatars)
-
-		// Public dashboard assets (served in sandboxed iframes that can't send auth cookies)
-
-		// Public media file serving (so images can be displayed without auth issues)
-
-		// Public OpenClaw file serving — inline images an OpenClaw agent produced
-		// (gated to image paths that appear in a stored chat message)
 
 		// MCP bridge for CLI providers (auth = unguessable per-run token)
 		if mcpRegistry != nil {
@@ -214,7 +177,7 @@ func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpR
 				r.Get("/{id}/executions", schedulesHandler.Executions)
 			})
 
-			// Background automation status (schedules + heartbeats in flight)
+			// Background automation status (schedules in flight)
 			r.Get("/automation/active", automationHandler.Active)
 
 			// Dashboards
@@ -235,22 +198,12 @@ func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpR
 				r.Get("/{slug}/files/*", agentRolesHandler.GetFile)
 				r.Put("/{slug}/files/*", agentRolesHandler.UpdateFile)
 				r.Post("/{slug}/files/init", agentRolesHandler.InitFiles)
-				r.Get("/{slug}/memory", agentRolesHandler.ListMemory)
+				r.Get("/{slug}/connections", agentRolesHandler.GetConnections)
+				r.Put("/{slug}/connections", agentRolesHandler.UpdateConnections)
 				// Agent tools
 				// Agent skills
 				// Agent tasks (Kanban board)
 			})
-
-			// Agent Memories
-			r.Get("/agent-roles/{slug}/memories", memoryHandler.ListMemories)
-			r.Get("/agent-roles/{slug}/memories/stats", memoryHandler.GetStats)
-			r.Delete("/agent-roles/{slug}/memories/{memoryId}", memoryHandler.DeleteMemory)
-
-			// Gateway Memories
-
-			// Tool ownership
-
-			// Global Skills
 
 			// Chat
 			r.Route("/chat", func(r chi.Router) {
@@ -276,33 +229,11 @@ func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpR
 				r.Post("/messages/{messageId}/thread", chatHandler.CreateMessageThread)
 			})
 
-			// Chat canvas — serves local files into the preview iframe.
-			// Whether a remote page will let itself be framed at all. Asked from
-			// here because the browser cannot see a blocked frame's headers.
-
-			// Context
-			r.Route("/context", func(r chi.Router) {
-				r.Get("/tree", contextHandler.GetTree)
-				r.Post("/folders", contextHandler.CreateFolder)
-				r.Put("/folders/{id}", contextHandler.UpdateFolder)
-				r.Delete("/folders/{id}", contextHandler.DeleteFolder)
-				r.Get("/files", contextHandler.ListFiles)
-				r.Get("/files/{id}", contextHandler.GetFile)
-				r.Get("/files/{id}/raw", contextHandler.ServeRaw)
-				r.Post("/files", contextHandler.UploadFile)
-				r.Put("/files/{id}", contextHandler.UpdateFile)
-				r.Delete("/files/{id}", contextHandler.DeleteFile)
-				r.Put("/files/{id}/move", contextHandler.MoveFile)
-				r.Get("/about-you", contextHandler.GetAboutYou)
-				r.Put("/about-you", contextHandler.UpdateAboutYou)
-			})
-
-			// Workspace databases
-
 			// Chat attachments
 			r.Post("/chat/attachments", contextHandler.UploadChatAttachment)
 			r.Post("/chat/pasted-images", contextHandler.UploadPastedImage)
 			r.Get("/chat/attachments/{id}", contextHandler.ServeChatAttachment)
+			r.Get("/local-image", contextHandler.ServeLocalImage)
 
 			// Agents
 			r.Route("/agents", func(r chi.Router) {
@@ -322,21 +253,6 @@ func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpR
 				r.Put("/read-all", notificationsHandler.MarkAllRead)
 				r.Delete("/{id}", notificationsHandler.Dismiss)
 				r.Delete("/", notificationsHandler.DismissAll)
-			})
-
-			// Heartbeat
-			r.Route("/dreaming", func(r chi.Router) {
-				r.Get("/config", dreamingHandler.GetConfig)
-				r.Put("/config", dreamingHandler.UpdateConfig)
-				r.Get("/runs", dreamingHandler.ListRuns)
-				r.Post("/run-now", dreamingHandler.RunNow)
-			})
-
-			r.Route("/heartbeat", func(r chi.Router) {
-				r.Get("/config", heartbeatHandler.GetConfig)
-				r.Put("/config", heartbeatHandler.UpdateConfig)
-				r.Get("/history", heartbeatHandler.ListExecutions)
-				r.Post("/run-now", heartbeatHandler.RunNow)
 			})
 
 			// Backup
@@ -382,14 +298,6 @@ func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpR
 				r.Post("/{id}/directories", workspacesHandler.AddDirectory)
 				r.Delete("/{id}/directories/{dirId}", workspacesHandler.RemoveDirectory)
 			})
-
-			// Terminal / Workbench
-
-			// Media Library
-
-			// Studio — media generation (images, video, audio)
-
-			// AI-generated UI backgrounds (the file route is public, above)
 
 			// Logs
 			r.Get("/logs", logsHandler.List)

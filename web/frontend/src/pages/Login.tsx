@@ -75,7 +75,7 @@ export function Login() {
             className="w-20 h-20 mx-auto mb-4 drop-shadow-[0_0_20px_rgba(232,75,165,0.3)]"
           />
           <h1 className="text-2xl font-bold text-text-0">OpenPaw</h1>
-          <p className="text-sm text-text-3 mt-1">Sign in to your staff</p>
+          <p className="text-sm text-text-2 mt-1">Sign in to your team</p>
         </div>
 
         <div className="rounded-2xl border border-border-0 bg-surface-1/90 backdrop-blur-sm shadow-xl p-6">
@@ -89,7 +89,6 @@ export function Login() {
               label="Username"
               value={username}
               onChange={e => setUsername(e.target.value)}
-              placeholder="Enter username"
               autoFocus
               autoComplete="username"
             />
@@ -98,7 +97,6 @@ export function Login() {
               type="password"
               value={password}
               onChange={e => setPassword(e.target.value)}
-              placeholder="Enter password"
               autoComplete="current-password"
             />
             <label className="flex items-center gap-2 cursor-pointer select-none">
@@ -111,7 +109,7 @@ export function Login() {
               <span className="text-sm text-text-2">Remember me for 30 days</span>
             </label>
             <Button type="submit" loading={loading} icon={<LogIn className="w-4 h-4" />} className="w-full">
-              Sign In
+              Sign in
             </Button>
           </form>
         </div>

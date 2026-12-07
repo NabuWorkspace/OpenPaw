@@ -312,6 +312,8 @@ func (m *Manager) roleChatSubAgent(ctx context.Context, agentSlug, task, threadI
 		},
 	}
 
+	m.applyConnections(subCtx, &cfg, agentSlug, true)
+
 	// Teammates can hand work to Build (Foreman's whole job) but can't bring
 	// in further teammates, so a huddle never recurses.
 	if m.Build != nil {

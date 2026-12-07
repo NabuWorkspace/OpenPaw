@@ -89,7 +89,7 @@ function imageSrcFor(href: string): string | null {
   if (/^https?:\/\//i.test(href)) return href;
   if (/^(data:|blob:)/i.test(href)) return href;
   if (href.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(href)) {
-    return `/api/v1/openclaw/file?path=${encodeURIComponent(href)}`;
+    return `/api/v1/local-image?path=${encodeURIComponent(href)}`;
   }
   return null;
 }

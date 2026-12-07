@@ -13,8 +13,8 @@ export async function runSetupWizard(page: Page) {
   // Wait for the setup page to render (step 0: Welcome)
   await expect(page.getByText('Welcome to OpenPaw')).toBeVisible({ timeout: 15_000 });
 
-  // Step 0: Welcome — click Continue
-  await page.getByRole('button', { name: /continue/i }).click();
+  // Step 0: Welcome — click Get started
+  await page.getByRole('button', { name: /get started/i }).click();
 
   // Step 1: Create Admin Account
   await expect(page.getByLabel('Username')).toBeVisible({ timeout: 5_000 });
@@ -25,12 +25,12 @@ export async function runSetupWizard(page: Page) {
 
   // Step 2: Pick an Engine — keep the detected default
   await expect(page.getByText(/step 3 of 4/i)).toBeVisible({ timeout: 5_000 });
-  await expect(page.getByRole('radiogroup', { name: 'Default engine' }).or(page.getByText(/no engine cli found/i))).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('radiogroup', { name: 'Default engine' }).or(page.getByText(/no engine found/i))).toBeVisible({ timeout: 10_000 });
   await page.getByRole('button', { name: /continue/i }).click();
 
   // Step 3: Meet your chief of staff
-  await expect(page.getByLabel('Agent Name')).toBeVisible({ timeout: 15_000 });
-  await page.getByRole('button', { name: /complete setup/i }).click();
+  await expect(page.getByLabel('Name', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: /finish setup/i }).click();
 
   // Should redirect to /chat
   await expect(page).toHaveURL(/\/chat/, { timeout: 15_000 });

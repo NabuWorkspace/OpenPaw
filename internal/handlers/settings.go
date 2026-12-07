@@ -72,7 +72,7 @@ const defaultDesignConfig = `{
   "text_0": "#f5f5f5",
   "text_1": "#d4d4d4",
   "text_2": "#8a8a8a",
-  "text_3": "#555555",
+  "text_3": "#767676",
   "accent": "#E84BA5",
   "accent_hover": "#D43D95",
   "accent_muted": "rgba(232, 75, 165, 0.1)",

@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.1.0 — Works with your Brain (2026-12-07)
+
+OpenPaw stops keeping its own copy of what you know. Your Brain (or any MCP server you already use) is the memory; each agent keeps only its own expertise.
+
+**Your MCP servers, per agent**
+- Each agent has Connections: pick from the MCP servers already in your Claude Code config. OpenPaw reads them at run time and never stores secrets.
+- Starter defaults: everyone reads the Brain; Scout adds research tools; Foreman adds shipd and farmwork.
+- Only Chief, in a live chat, writes to the Brain, and only decisions you state. Teammates and scheduled runs can read but not write.
+
+**Files instead of a knowledge base**
+- New Files page: the shared Team folder where agents work together, plus each agent's own folder (SOUL, RUNBOOK and what it keeps for its job).
+- RUNBOOK.md is now each agent's working memory, kept short.
+
+**Removed**
+- Agent memory databases, nightly Dreaming, the Heartbeat, the knowledge-document library, About You, USER.md and the `!!` context picker. The Brain and schedules cover them.
+- Upgrading keeps everything: old memories become `MEMORY-archive.md` in each agent's folder, and documents plus About You move to `Team folder/Knowledge/`.
+
+**Fixes and speed**
+- Scheduled runs with nothing to report no longer file empty Inbox posts.
+- Engine processes now keep their environment settings (tool timeouts and MCP credentials were being dropped).
+- Fewer tools and a shorter prompt on every turn.
+
 ## 2.0.0 — Chief of Staff (2026-12-07)
 
 OpenPaw is now a small team of AI agents you talk to in one chat. They run on the AI CLIs you already pay for, and coding work goes to [Build](https://build.wynter.ai) instead of happening inside OpenPaw.

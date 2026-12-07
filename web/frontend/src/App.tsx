@@ -14,8 +14,7 @@ const Logs = lazy(() => import('./pages/Logs').then(m => ({ default: m.Logs })))
 const Agents = lazy(() => import('./pages/Agents').then(m => ({ default: m.Agents })));
 const AgentEdit = lazy(() => import('./pages/AgentEdit').then(m => ({ default: m.AgentEdit })));
 const Settings = lazy(() => import('./pages/Settings').then(m => ({ default: m.Settings })));
-const KnowledgeBase = lazy(() => import('./pages/KnowledgeBase').then(m => ({ default: m.KnowledgeBase })));
-const HeartbeatMonitor = lazy(() => import('./pages/HeartbeatMonitor').then(m => ({ default: m.HeartbeatMonitor })));
+const Files = lazy(() => import('./pages/Files').then(m => ({ default: m.Files })));
 const TodoLists = lazy(() => import('./pages/TodoLists').then(m => ({ default: m.TodoLists })));
 const Inbox = lazy(() => import('./pages/Inbox').then(m => ({ default: m.Inbox })));
 
@@ -24,8 +23,7 @@ const pageTitles: Record<string, string> = {
   '/agents': 'Agents',
   '/scheduler': 'Scheduler',
   '/logs': 'Logs',
-  '/knowledge-base': 'Context',
-  '/heartbeat': 'Heartbeat',
+  '/files': 'Files',
   '/todo-lists': 'Tasks',
   '/inbox': 'Inbox',
   '/settings': 'Settings',
@@ -79,9 +77,9 @@ function AppRoutes() {
         <Route path="/agents/:slug" element={<AgentEdit />} />
         <Route path="/scheduler" element={<Scheduler />} />
         <Route path="/logs" element={<Logs />} />
-        <Route path="/knowledge-base" element={<KnowledgeBase />} />
-        <Route path="/context" element={<Navigate to="/knowledge-base" replace />} />
-        <Route path="/heartbeat" element={<HeartbeatMonitor />} />
+        <Route path="/files" element={<Files />} />
+        <Route path="/knowledge-base" element={<Navigate to="/files" replace />} />
+        <Route path="/context" element={<Navigate to="/files" replace />} />
         <Route path="/todo-lists" element={<TodoLists />} />
         <Route path="/inbox" element={<Inbox />} />
         <Route path="/settings" element={<Settings />} />

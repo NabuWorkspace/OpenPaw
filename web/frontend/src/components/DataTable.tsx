@@ -30,7 +30,7 @@ export function DataTable<T>({ columns, data, keyExtractor, onRowClick, emptySta
               <th
                 key={col.key}
                 scope="col"
-                className={`text-left px-3 md:px-4 py-3 text-xs font-semibold uppercase tracking-wider text-text-3 ${col.hideOnMobile ? 'hidden md:table-cell' : ''} ${col.className || ''}`}
+                className={`text-left px-3 md:px-4 py-3 text-xs font-semibold text-text-2 ${col.hideOnMobile ? 'hidden md:table-cell' : ''} ${col.className || ''}`}
               >
                 {col.header}
               </th>

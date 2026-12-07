@@ -1,27 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router';
-import { BookOpen, UserPen, FolderTree, Folder, FolderOpen, File, ChevronRight, ChevronDown, FolderPlus, Trash2 } from 'lucide-react';
+import { Folder, FolderOpen, File, ChevronRight, ChevronDown, FolderPlus, Trash2 } from 'lucide-react';
 import { Header } from '../components/Header';
-import { EmptyState } from '../components/EmptyState';
+import { Button } from '../components/Button';
 import { FileEditorModal } from '../components/FileEditorModal';
-import { ContextPanel } from './Context';
 import { api } from '../lib/api';
 import { workspaces } from '../lib/api-helpers';
 import type { WorkspaceFileNode, WorkspaceDirectory } from '../lib/types';
-
-type KnowledgeTab = 'context' | 'directory' | 'about';
-
-const knowledgeTabs: { key: KnowledgeTab; label: string; icon: typeof BookOpen }[] = [
-  { key: 'context', label: 'Files', icon: BookOpen },
-  { key: 'directory', label: 'Directory', icon: FolderTree },
-  { key: 'about', label: 'About You', icon: UserPen },
-];
-
-function initialTabFrom(param: string | null): KnowledgeTab {
-  if (param === 'about') return 'about';
-  if (param === 'directory') return 'directory';
-  return 'context';
-}
 
 function formatSize(bytes: number): string {
   if (!bytes) return '';
@@ -123,8 +108,8 @@ function DirTreeNode({
           </div>
         )}
         {open && !loading && children && children.length === 0 && (
-          <div style={{ paddingLeft: `${8 + (level + 1) * 16}px` }} className="py-1 text-[11px] text-text-3 italic">
-            empty
+          <div style={{ paddingLeft: `${8 + (level + 1) * 16}px` }} className="py-1 text-xs text-text-2">
+            Empty
           </div>
         )}
       </div>
@@ -145,7 +130,7 @@ function DirTreeNode({
       <File className="w-4 h-4 text-text-3 group-hover:text-accent-primary flex-shrink-0 transition-colors" aria-hidden="true" />
       <span className="flex-1 min-w-0 truncate">{node.name}</span>
       {node.size > 0 && (
-        <span className="text-[11px] text-text-3 flex-shrink-0">{formatSize(node.size)}</span>
+        <span className="text-xs text-text-2 tabular-nums flex-shrink-0">{formatSize(node.size)}</span>
       )}
     </button>
   );
@@ -167,26 +152,28 @@ function AttachedDirectorySection({
   focusPath?: string;
 }) {
   return (
-    <div className="mb-5">
-      <div className="flex items-center justify-between gap-2 px-1 mb-1.5">
-        <div className="min-w-0 flex items-baseline gap-2">
-          <span className="text-xs font-semibold text-text-1 truncate">{dir.label}</span>
-          <span className="text-[11px] text-text-3 truncate">{dir.path}</span>
+    <section className="rounded-xl border border-border-0 bg-surface-1 p-3 min-w-0" title={dir.path}>
+      <div className="flex items-center justify-between gap-2 px-1 mb-1.5 min-h-8">
+        <div className="min-w-0 flex items-center gap-2">
+          <FolderOpen className="w-4 h-4 text-accent-text flex-shrink-0" aria-hidden="true" />
+          <h3 className="text-sm font-semibold text-text-0 truncate">{dir.label}</h3>
+          {!dir.agent && <span className="text-xs text-text-2 truncate">{dir.path}</span>}
         </div>
-        <button
+        {!dir.agent && <button
+          type="button"
           onClick={onRemove}
           disabled={removing}
-          className="inline-flex items-center justify-center rounded-lg p-1.5 text-text-3 hover:text-red-500 hover:bg-surface-2 transition-colors cursor-pointer disabled:opacity-50 flex-shrink-0"
-          title="Remove this directory from the workspace"
+          className="inline-flex items-center justify-center rounded-lg p-1.5 text-text-2 hover:text-red-400 hover:bg-surface-2 transition-colors cursor-pointer disabled:opacity-50 flex-shrink-0"
+          title="Stop sharing this folder with the agents"
           aria-label={`Remove ${dir.label}`}
         >
-          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-        </button>
+          <Trash2 className="w-4 h-4" aria-hidden="true" />
+        </button>}
       </div>
       {dir.missing ? (
-        <p className="px-1 text-xs text-text-3 italic">Folder not found — it may have been moved or deleted.</p>
+        <p className="px-1 py-1 text-sm text-text-2">Folder not found. It may have been moved or deleted.</p>
       ) : dir.files.length === 0 ? (
-        <p className="px-1 text-xs text-text-3 italic">Empty folder.</p>
+        <p className="px-1 py-1 text-sm text-text-2">Empty so far.</p>
       ) : (
         <div>
           {dir.files.map((node) => (
@@ -201,6 +188,18 @@ function AttachedDirectorySection({
           ))}
         </div>
       )}
+    </section>
+  );
+}
+
+function SectionHead({ title, hint, action }: { title: string; hint: string; action?: React.ReactNode }) {
+  return (
+    <div className="flex items-end justify-between gap-3 mb-3">
+      <div className="min-w-0">
+        <h2 className="text-base font-semibold text-text-0">{title}</h2>
+        <p className="text-sm text-text-2 mt-0.5">{hint}</p>
+      </div>
+      {action}
     </div>
   );
 }
@@ -304,29 +303,6 @@ function WorkspaceDirectoryPanel({
     }
   };
 
-  const toolbar = (
-    <div className="flex items-center justify-end gap-2 px-2 md:px-4 py-2 border-b border-border-0 bg-surface-1/40 backdrop-blur-sm flex-shrink-0">
-      <button
-        onClick={addDirectory}
-        disabled={!wsId || adding}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-border-1 bg-surface-2 hover:bg-surface-3 text-text-1 px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
-        title="Attach an external directory to this workspace"
-      >
-        <FolderPlus className="w-4 h-4" aria-hidden="true" />
-        Add directory
-      </button>
-      <button
-        onClick={reveal}
-        disabled={!wsId || revealing}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-border-1 bg-surface-2 hover:bg-surface-3 text-text-1 px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
-        title="Open this workspace's files folder in your file manager"
-      >
-        <FolderOpen className="w-4 h-4" aria-hidden="true" />
-        Open in Finder
-      </button>
-    </div>
-  );
-
   if (loading) {
     return (
       <div className="h-full flex items-center justify-center">
@@ -335,53 +311,91 @@ function WorkspaceDirectoryPanel({
     );
   }
 
+  const agentDirs = dirs.filter(d => d.agent);
+  const attachedDirs = dirs.filter(d => !d.agent);
+  const browseFor = (dirId: string) => (p: string) => workspaces.browse(wsId!, dirId, p).then((r) => r.files);
+
   return (
     <div className="h-full flex flex-col">
-      {toolbar}
-      {tree.length === 0 && dirs.length === 0 ? (
-        <div className="flex-1 flex items-center justify-center">
-          <EmptyState
-            icon={<FolderTree className="w-8 h-8" />}
-            title="No files yet"
-            description="No files yet in this workspace. Add an external directory to give agents access to more of your filesystem."
-          />
-        </div>
-      ) : (
-        <div className="flex-1 overflow-y-auto px-2 md:px-4 py-3">
-          <div className="max-w-2xl mx-auto">
-            {tree.length > 0 && (
-              <div className="mb-5">
-                {dirs.length > 0 && (
-                  <h3 className="px-1 mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-text-3">
-                    Workspace files
-                  </h3>
-                )}
-                {tree.map((node) => (
+      <div className="flex-1 overflow-y-auto px-4 md:px-6 py-5">
+        <div className="max-w-4xl mx-auto space-y-8">
+          <section>
+            <SectionHead
+              title="Team folder"
+              hint="Where the agents work together. Each one writes into its own subfolder."
+              action={
+                <Button variant="secondary" size="sm" onClick={reveal} loading={revealing} disabled={!wsId} icon={<FolderOpen className="w-4 h-4" aria-hidden="true" />}>
+                  Open in Finder
+                </Button>
+              }
+            />
+            <div className="rounded-xl border border-border-0 bg-surface-1 p-3">
+              {tree.length === 0 ? (
+                <p className="px-1 py-1 text-sm text-text-2">Empty so far. Files the agents save show up here.</p>
+              ) : (
+                tree.map((node) => (
                   <DirTreeNode
                     key={node.path}
                     node={node}
                     level={0}
-                    loadChildren={(p) => workspaces.browse(wsId!, '', p).then((r) => r.files)}
+                    loadChildren={browseFor('')}
                     onOpenFile={(f) => setEditing({ dirId: '', path: f.path, name: f.name })}
                     focusPath={requestedDirId === '' ? focusPath : undefined}
+                  />
+                ))
+              )}
+            </div>
+          </section>
+
+          {agentDirs.length > 0 && (
+            <section>
+              <SectionHead title="Agents" hint="Each agent's own folder: who it is, its runbook and what it keeps for its job." />
+              <div className="grid gap-3 sm:grid-cols-2 items-start">
+                {agentDirs.map((dir) => (
+                  <AttachedDirectorySection
+                    key={dir.id}
+                    dir={dir}
+                    onRemove={() => removeDirectory(dir.id)}
+                    removing={removingId === dir.id}
+                    loadChildren={browseFor(dir.id)}
+                    onOpenFile={(f) => setEditing({ dirId: dir.id, path: f.path, name: f.name })}
+                    focusPath={requestedDirId === dir.id ? focusPath : undefined}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section>
+            <SectionHead
+              title="Shared folders"
+              hint="Folders on this computer the agents can also read and use."
+              action={
+                <Button variant="secondary" size="sm" onClick={addDirectory} loading={adding} disabled={!wsId} icon={<FolderPlus className="w-4 h-4" aria-hidden="true" />}>
+                  Add folder
+                </Button>
+              }
+            />
+            {attachedDirs.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-border-1 px-4 py-5 text-sm text-text-2 text-center">No shared folders yet.</p>
+            ) : (
+              <div className="space-y-3">
+                {attachedDirs.map((dir) => (
+                  <AttachedDirectorySection
+                    key={dir.id}
+                    dir={dir}
+                    onRemove={() => removeDirectory(dir.id)}
+                    removing={removingId === dir.id}
+                    loadChildren={browseFor(dir.id)}
+                    onOpenFile={(f) => setEditing({ dirId: dir.id, path: f.path, name: f.name })}
+                    focusPath={requestedDirId === dir.id ? focusPath : undefined}
                   />
                 ))}
               </div>
             )}
-            {dirs.map((dir) => (
-              <AttachedDirectorySection
-                key={dir.id}
-                dir={dir}
-                onRemove={() => removeDirectory(dir.id)}
-                removing={removingId === dir.id}
-                loadChildren={(p) => workspaces.browse(wsId!, dir.id, p).then((r) => r.files)}
-                onOpenFile={(f) => setEditing({ dirId: dir.id, path: f.path, name: f.name })}
-                focusPath={requestedDirId === dir.id ? focusPath : undefined}
-              />
-            ))}
-          </div>
+          </section>
         </div>
-      )}
+      </div>
       {editing && wsId && (
         <FileEditorModal
           key={`${editing.dirId}:${editing.path}`}
@@ -396,45 +410,17 @@ function WorkspaceDirectoryPanel({
   );
 }
 
-export function KnowledgeBase() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const tab = initialTabFrom(searchParams.get('tab'));
-
+export function Files() {
+  const [searchParams] = useSearchParams();
   return (
     <div className="flex flex-col h-full">
-      <Header title="Context" />
-      <div className="flex items-center gap-1 md:gap-2 px-3 md:px-6 border-b border-border-0 bg-surface-1/40 backdrop-blur-sm op-scroll-x flex-shrink-0">
-        {knowledgeTabs.map(t => (
-          <button
-            key={t.key}
-            onClick={() => {
-              setSearchParams(t.key === 'context' ? {} : { tab: t.key }, { replace: true });
-            }}
-            className={`px-3 md:px-4 py-2.5 text-sm font-medium whitespace-nowrap transition-colors relative cursor-pointer ${
-              tab === t.key ? 'text-text-0' : 'text-text-3 hover:text-text-1'
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <t.icon className="w-4 h-4" />
-              {t.label}
-            </span>
-            {tab === t.key && (
-              <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-accent-primary rounded-t" />
-            )}
-          </button>
-        ))}
-      </div>
-
+      <Header title="Files" />
       <div className="flex-1 min-h-0">
-        {tab === 'context' && <ContextPanel view="files" />}
-        {tab === 'directory' && (
-          <WorkspaceDirectoryPanel
-            requestedDirId={searchParams.get('dir') || ''}
-            requestedFile={searchParams.get('file') || undefined}
-            focusPath={searchParams.get('focus') || undefined}
-          />
-        )}
-        {tab === 'about' && <ContextPanel view="about" />}
+        <WorkspaceDirectoryPanel
+          requestedDirId={searchParams.get('dir') || ''}
+          requestedFile={searchParams.get('file') || undefined}
+          focusPath={searchParams.get('focus') || undefined}
+        />
       </div>
     </div>
   );

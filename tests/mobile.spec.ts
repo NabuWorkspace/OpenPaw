@@ -16,11 +16,10 @@ test.describe('Mobile responsiveness', () => {
     const routes = [
       '/chat',
       '/inbox',
-      '/knowledge-base',
+      '/files',
       '/todo-lists',
       '/agents',
       '/scheduler',
-      '/heartbeat',
       '/logs',
       '/settings',
     ];
@@ -73,8 +72,11 @@ test.describe('Mobile responsiveness', () => {
     await expect(menu).toBeVisible();
 
     // Verify the secondary destinations.
-    for (const item of ['Context', 'Agents', 'Scheduler', 'Heartbeat', 'Logs', 'Settings']) {
-      await expect(menu.getByText(item)).toBeVisible();
+    for (const item of ['Agents', 'Files', 'Scheduler', 'Logs', 'Settings']) {
+      await expect(menu.getByText(item, { exact: true })).toBeVisible();
+    }
+    for (const gone of ['Context', 'Heartbeat']) {
+      await expect(menu.getByText(gone, { exact: true })).toHaveCount(0);
     }
 
     // Click Settings to navigate

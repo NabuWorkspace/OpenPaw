@@ -7,14 +7,14 @@ import {
   Plus, MessageSquare, ArrowUp,
   ChevronDown, ChevronLeft, ChevronRight, ChevronUp, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Loader2, Trash2, Pencil, Check, X,
   Minimize2, Square, Users, AlertTriangle,
-  Paperclip, FileText, FolderOpen, FolderPlus, ListTodo, Bot, CircleCheck, CircleDot, Pin, Sparkles,
-  Clock, CornerDownLeft, Brain,
+  Paperclip, FolderOpen, FolderPlus, ListTodo, Bot, CircleCheck, CircleDot, Pin, Sparkles,
+  Clock, CornerDownLeft,
 } from 'lucide-react';
 import { Header } from '../components/Header';
 import { Button } from '../components/Button';
 import { SearchBar } from '../components/SearchBar';
 import { Modal } from '../components/Modal';
-import { api, type ChatThread, type ChatMessage, type AgentRole, type StreamEvent, type WSMessage, type ThreadStats, type ThreadMember, type SubAgentTask, contextApi, type ContextFile, type ContextTree, type ContextTreeNode, type PastedImage, threadMembers } from '../lib/api';
+import { api, type ChatThread, type ChatMessage, type AgentRole, type StreamEvent, type WSMessage, type ThreadStats, type ThreadMember, type SubAgentTask, contextApi, type PastedImage, threadMembers } from '../lib/api';
 import { todoApi, threadPins } from '../lib/api-helpers';
 import { CLI_CONTEXT_LIMIT } from '../lib/provider';
 import type { TodoItem, ThreadPin } from '../lib/types';
@@ -32,37 +32,8 @@ import { useAutocomplete } from '../hooks/useAutocomplete';
 import { useViewToggles } from '../contexts/viewToggles';
 import { activatePathInsertionTarget, clearPathInsertionTarget } from '../lib/path-insertion';
 
-type ContextItem =
-  | { kind: 'file'; file: ContextFile }
-  | { kind: 'folder'; folder: ContextTreeNode; files: ContextFile[] };
-
 const THREAD_PANEL_MIN_WIDTH = 340;
 const THREAD_PANEL_MAX_WIDTH = 720;
-
-function collectFolderFiles(node: ContextTreeNode): ContextFile[] {
-  const files = [...node.files];
-  for (const child of node.children) {
-    files.push(...collectFolderFiles(child));
-  }
-  return files;
-}
-
-function buildContextItems(tree: ContextTree): ContextItem[] {
-  const items: ContextItem[] = [];
-  for (const folder of tree.folders) {
-    const files = collectFolderFiles(folder);
-    if (files.length > 0) {
-      items.push({ kind: 'folder', folder, files });
-      for (const file of files) {
-        items.push({ kind: 'file', file });
-      }
-    }
-  }
-  for (const file of tree.files) {
-    items.push({ kind: 'file', file });
-  }
-  return items;
-}
 
 /**
  * A message typed while the AI was still answering.
@@ -75,7 +46,6 @@ interface QueuedMessage {
   id: string;
   threadId: string;
   text: string;
-  contextFiles: ContextFile[];
   attachments: File[];
   images: { image: PastedImage; preview: string }[];
   directories: string[];
@@ -106,10 +76,6 @@ export function Chat() {
     mentionFilter, setMentionFilter,
     mentionIndex, setMentionIndex,
     mentionAnchorRef,
-    contextOpen, setContextOpen,
-    contextFilter, setContextFilter,
-    contextIndex, setContextIndex,
-    contextAnchorRef,
   } = useAutocomplete();
   const [activeThread, setActiveThread] = useState<string | null>(() => localStorage.getItem('openpaw_active_thread'));
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -187,9 +153,6 @@ export function Chat() {
   useEffect(() => () => clearPathInsertionTarget('chat-composer'), []);
   const THREADS_PER_PAGE = 10;
 
-  const [contextItems, setContextItems] = useState<ContextItem[]>([]);
-  const [attachedContextFiles, setAttachedContextFiles] = useState<ContextFile[]>([]);
-
   // Pinned (archived) chats: the sidebar tab, the explainer modal target, and
   // the pin state of the thread currently open.
   const [threadTab, setThreadTab] = useState<'all' | 'pinned'>('all');
@@ -220,33 +183,6 @@ export function Chat() {
     r.slug.toLowerCase().includes(mentionFilter.toLowerCase())
   ), [userRoles, mentionFilter]);
 
-  const filteredContextItems = useMemo(() => contextItems.filter(item => {
-    const name = item.kind === 'file' ? item.file.name : item.folder.name;
-    return name.toLowerCase().includes(contextFilter.toLowerCase());
-  }), [contextItems, contextFilter]);
-
-  // Which folder each context file lives in.
-  //
-  // The chat panel is ~200px wide, and rendering folders as their own header
-  // rows spent a whole line on a label while pushing the files you actually
-  // click further down. The folder becomes an icon on the file's own row
-  // instead, named in its tooltip.
-  const contextFileFolder = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const item of contextItems) {
-      if (item.kind === 'folder') {
-        for (const f of item.files) map.set(f.id, item.folder.name);
-      }
-    }
-    return map;
-  }, [contextItems]);
-
-  // Files only — folder rows are represented by the per-row icon above.
-  const contextPanelFiles = useMemo(
-    () => filteredContextItems.flatMap(i => (i.kind === 'file' ? [i.file] : [])),
-    [filteredContextItems],
-  );
-
   const insertMention = (role: AgentRole) => {
     const ta = textareaRef.current;
     if (!ta || mentionAnchorRef.current === null) return;
@@ -266,57 +202,6 @@ export function Chat() {
     }, 0);
   };
 
-  const insertContextItem = (item: ContextItem) => {
-    const ta = textareaRef.current;
-    if (!ta || contextAnchorRef.current === null) return;
-    const before = input.slice(0, contextAnchorRef.current);
-    const after = input.slice(ta.selectionStart);
-
-    if (item.kind === 'file') {
-      const tag = `[[${item.file.name}]]`;
-      const newValue = `${before}${tag} ${after}`;
-      setInput(newValue);
-      if (!attachedContextFiles.some(f => f.id === item.file.id)) {
-        setAttachedContextFiles(prev => [...prev, item.file]);
-      }
-      setTimeout(() => {
-        const pos = before.length + tag.length + 1;
-        ta.selectionStart = pos;
-        ta.selectionEnd = pos;
-        ta.focus();
-        autoResize(ta);
-      }, 0);
-    } else {
-      const tag = `[[${item.folder.name}/]]`;
-      const newValue = `${before}${tag} ${after}`;
-      setInput(newValue);
-      setAttachedContextFiles(prev => {
-        const existingIds = new Set(prev.map(f => f.id));
-        const newFiles = item.files.filter(f => !existingIds.has(f.id));
-        return [...prev, ...newFiles];
-      });
-      setTimeout(() => {
-        const pos = before.length + tag.length + 1;
-        ta.selectionStart = pos;
-        ta.selectionEnd = pos;
-        ta.focus();
-        autoResize(ta);
-      }, 0);
-    }
-
-    setContextOpen(false);
-    setContextFilter('');
-    contextAnchorRef.current = null;
-  };
-
-  // Load context tree for !! autocomplete (files + folders)
-  const loadContextItems = async () => {
-    try {
-      const tree = await contextApi.tree();
-      if (tree) setContextItems(buildContextItems(tree));
-    } catch (e) { console.warn('loadContextItems failed:', e); }
-  };
-
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = e.target.value;
     const cursorPos = e.target.selectionStart;
@@ -331,27 +216,11 @@ export function Chat() {
       setMentionFilter(atMatch[1]);
       setMentionOpen(true);
       setMentionIndex(0);
-      setContextOpen(false);
     } else {
       setMentionOpen(false);
       setMentionFilter('');
       mentionAnchorRef.current = null;
     }
-
-    // Detect !! trigger for context file insertion
-    const bangMatch = textBefore.match(/!!(\w*)$/);
-    if (bangMatch && !atMatch) {
-      contextAnchorRef.current = cursorPos - bangMatch[0].length;
-      setContextFilter(bangMatch[1]);
-      setContextOpen(true);
-      setContextIndex(0);
-      if (contextItems.length === 0) loadContextItems();
-    } else if (!bangMatch) {
-      setContextOpen(false);
-      setContextFilter('');
-      contextAnchorRef.current = null;
-    }
-
   };
 
   // Paste an image straight into the composer. Uploaded immediately so the send
@@ -390,30 +259,6 @@ export function Chat() {
   };
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // Context file/folder autocomplete
-    if (contextOpen && filteredContextItems.length > 0) {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setContextIndex(i => (i + 1) % filteredContextItems.length);
-        return;
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setContextIndex(i => (i - 1 + filteredContextItems.length) % filteredContextItems.length);
-        return;
-      }
-      if (e.key === 'Enter' || e.key === 'Tab') {
-        e.preventDefault();
-        insertContextItem(filteredContextItems[contextIndex]);
-        return;
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setContextOpen(false);
-        return;
-      }
-    }
-
     if (mentionOpen && filteredMentionRoles.length > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -455,7 +300,6 @@ export function Chat() {
   };
   const [rightPanelCollapsed, setRightPanelCollapsed] = useState(false);
   const [sectionAgents, setSectionAgents] = useState(true);
-  const [sectionContext, setSectionContext] = useState(true);
   const [sectionTodos, setSectionTodos] = useState(false);
   const [todoLists, setTodoLists] = useState<{ id: string; name: string; color: string; total_items: number; completed_items: number }[]>([]);
   const [todoExpandedList, setTodoExpandedList] = useState<string | null>(null);
@@ -762,7 +606,6 @@ export function Chat() {
         initActiveThreadIds();
       } catch (e) { console.warn('loadThreads init failed:', e); setThreads([]); setActiveThread(null); }
       loadRoles();
-      loadContextItems();
       loadTodoLists();
     };
     init();
@@ -1076,13 +919,11 @@ export function Chat() {
       id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       threadId: activeThread,
       text: input.trim(),
-      contextFiles: attachedContextFiles,
       attachments: pendingAttachments,
       images: pastedImages,
       directories: attachedDirectories,
     };
     setInput('');
-    setAttachedContextFiles([]);
     setPendingAttachments([]);
     setPastedImages([]);
     setAttachedDirectories([]);
@@ -1095,11 +936,10 @@ export function Chat() {
     const threadId = msg.threadId;
     const isFirstMessage = messages.length === 0;
 
-    const ctxFiles = msg.contextFiles;
     const attachFiles = msg.attachments;
     const images = msg.images;
     const dirs = msg.directories;
-    const hasAttachments = ctxFiles.length > 0 || attachFiles.length > 0 || dirs.length > 0 || images.length > 0;
+    const hasAttachments = attachFiles.length > 0 || dirs.length > 0 || images.length > 0;
 
     // Reset streaming state
     resetStreaming();
@@ -1121,19 +961,6 @@ export function Chat() {
 
     // Assemble the full message: typed text + attached context/files/directories.
     let content = typed;
-
-    if (ctxFiles.length > 0) {
-      const contextParts: string[] = [];
-      for (const cf of ctxFiles) {
-        try {
-          const result = await contextApi.getFile(cf.id);
-          if (result.content) {
-            contextParts.push(`\n\n---\n**Context: ${cf.name}**\n${result.content}`);
-          }
-        } catch (e) { console.warn('fetchContextFile failed:', e); }
-      }
-      if (contextParts.length > 0) content += contextParts.join('');
-    }
 
     if (attachFiles.length > 0) {
       const attachParts: string[] = [];
@@ -1323,7 +1150,7 @@ export function Chat() {
 
   return (
     <div className="flex flex-col h-full">
-      <Header title="Chat"
+      <Header title="Chats"
         actions={
           <>
             {/* Desktop pane visibility is driven by the header's view-options
@@ -1342,7 +1169,7 @@ export function Chat() {
       <div ref={chatRowRef} className="flex flex-1 overflow-hidden relative">
         <div className={`${showThreads ? 'translate-x-0' : '-translate-x-full md:translate-x-0'} ${threadsCollapsed ? 'md:w-0 md:border-r-0' : 'md:w-72 md:border-r'} absolute md:relative z-30 w-[85vw] max-w-72 h-full flex flex-col overflow-hidden border-r border-border-0 bg-surface-1 transition-all duration-200`}>
           <div className="p-3 space-y-2">
-            <Button onClick={createThread} icon={<Plus className="w-4 h-4" />} className="w-full" size="sm">New Chat</Button>
+            <Button onClick={createThread} icon={<Plus className="w-4 h-4" />} className="w-full" size="sm">New chat</Button>
             <SearchBar value={search} onChange={(v) => { setSearch(v); setThreadPage(1); }} placeholder="Search chats..." />
             <div className="flex items-center gap-1 rounded-lg bg-surface-2 p-0.5" role="tablist">
               {([['all', 'All Chats'], ['pinned', 'Pinned']] as const).map(([key, label]) => (
@@ -1362,7 +1189,7 @@ export function Chat() {
           </div>
           <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-0.5">
             {pagedThreads.length === 0 ? (
-              <div className="text-center py-8 text-sm text-text-3">No chats yet</div>
+              <div className="text-center py-8 text-sm text-text-2">{search ? 'No chats match' : threadTab === 'pinned' ? 'No pinned chats' : 'No chats yet'}</div>
             ) : pagedThreads.map(thread => (
               <div key={thread.id} aria-current={activeThread === thread.id ? 'true' : undefined} className={`group relative rounded-lg transition-colors ${activeThread === thread.id ? 'bg-accent-muted text-accent-text' : unreadThreadIds.has(thread.id) && !activeThreadIds.has(thread.id) ? 'bg-accent-primary/5 text-text-0 hover:bg-accent-primary/10' : 'text-text-1 hover:bg-surface-2'}`}>
                 {editingThread === thread.id ? (
@@ -1397,24 +1224,7 @@ export function Chat() {
                           ? <span className="text-accent-primary">Working...</span>
                           : unreadThreadIds.has(thread.id) && activeThread !== thread.id
                           ? <span className="text-accent-primary/70">New messages</span>
-                          : <>
-                              <span className="inline-flex items-center gap-1.5">
-                                {timeAgo(thread.updated_at)}
-                                {/* Dreaming reads but does not archive the chat.
-                                    Keep this quiet metadata beside the date instead
-                                    of competing with the conversation title. */}
-                                {thread.dreamed && (
-                                  <span
-                                    className="inline-flex flex-shrink-0 text-text-3"
-                                    title={thread.dreamed_at ? `Scanned for memory ${timeAgo(thread.dreamed_at)}` : 'Scanned for memory'}
-                                    aria-label="Scanned for memory"
-                                  >
-                                    <Brain className="w-3.5 h-3.5" aria-hidden="true" />
-                                  </span>
-                                )}
-                              </span>
-                              {thread.total_cost_usd > 0 && <span className="ml-2 text-text-3/70">${thread.total_cost_usd < 0.01 ? thread.total_cost_usd.toFixed(4) : thread.total_cost_usd.toFixed(2)}</span>}
-                            </>
+                          : timeAgo(thread.updated_at)
                         }
                       </p>
                     </button>
@@ -1447,7 +1257,7 @@ export function Chat() {
               </div>
             ))}
           </div>
-          <div className="flex items-center justify-between px-4 py-2 border-t border-border-0">
+          {totalPages > 1 && <div className="flex items-center justify-between px-4 py-2 border-t border-border-0">
             <button
               onClick={() => setThreadPage(p => Math.max(1, p - 1))}
               disabled={clampedPage <= 1}
@@ -1467,7 +1277,7 @@ export function Chat() {
             >
               <ChevronRight className="w-4 h-4" aria-hidden="true" />
             </button>
-          </div>
+          </div>}
         </div>
         {showThreads && <div className="md:hidden fixed inset-0 bg-black/40 z-20" onClick={() => setShowThreads(false)} />}
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden relative">
@@ -1530,12 +1340,12 @@ export function Chat() {
                     <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-accent-primary/20 to-accent-primary/5 flex items-center justify-center mb-5 ring-1 ring-accent-primary/20">
                       <MessageSquare className="w-7 h-7 text-accent-primary" />
                     </div>
-                    <h2 className="text-xl font-bold text-text-0 mb-1.5">Start a conversation</h2>
-                    <p className="text-sm text-text-3 max-w-sm mb-8">
-                      Ask anything, mention agents with <span className="text-text-1 font-medium">@</span>, attach files with <span className="text-text-1 font-medium">!!</span>
+                    <h2 className="text-xl font-bold text-text-0 mb-1.5 text-balance">What should the team work on?</h2>
+                    <p className="text-sm text-text-2 max-w-sm mb-8 text-balance">
+                      Chief picks it up, or tap an agent to ask them directly.
                     </p>
                     {userRoles.length > 0 ? (
-                      <div className="grid grid-cols-3 gap-2 max-w-xs w-full">
+                      <div className={`grid gap-2 w-full ${userRoles.length === 4 ? 'grid-cols-2 sm:grid-cols-4 max-w-md' : 'grid-cols-3 max-w-xs'}`}>
                         {(userRoles.length > 6 ? userRoles.slice(0, 5) : userRoles.slice(0, 6)).map(role => (
                           <button
                             key={role.slug}
@@ -1543,10 +1353,12 @@ export function Chat() {
                               setInput(prev => `@${role.name} ${prev}`);
                               textareaRef.current?.focus();
                             }}
-                            className="group flex flex-col items-center gap-2 p-3 rounded-xl bg-surface-2/60 hover:bg-surface-2 border border-transparent hover:border-border-1 transition-all cursor-pointer"
+                            type="button"
+                            title={`Ask ${role.name}`}
+                            className="group flex flex-col items-center gap-2 p-3 rounded-xl bg-surface-2/60 hover:bg-surface-2 border border-transparent hover:border-border-1 transition-colors cursor-pointer"
                           >
                             <div className="w-10 h-10 rounded-md overflow-hidden ring-1 ring-border-1 group-hover:ring-accent-primary/40 transition-all">
-                              <img src={role.avatar_path} alt={role.name} className="w-10 h-10 rounded-md object-cover" />
+                              <img src={role.avatar_path} alt="" className="w-10 h-10 rounded-md object-cover" />
                             </div>
                             <span className="text-xs font-medium text-text-2 group-hover:text-text-0 truncate w-full transition-colors">{role.name}</span>
                           </button>
@@ -1560,7 +1372,8 @@ export function Chat() {
                               setMentionFilter('');
                               mentionAnchorRef.current = 0;
                             }}
-                            className="group flex flex-col items-center gap-2 p-3 rounded-xl bg-surface-2/60 hover:bg-surface-2 border border-transparent hover:border-border-1 transition-all cursor-pointer"
+                            type="button"
+                            className="group flex flex-col items-center gap-2 p-3 rounded-xl bg-surface-2/60 hover:bg-surface-2 border border-transparent hover:border-border-1 transition-colors cursor-pointer"
                           >
                             <div className="w-10 h-10 rounded-md bg-surface-3 flex items-center justify-center ring-1 ring-border-1 group-hover:ring-accent-primary/40 transition-all">
                               <Plus className="w-5 h-5 text-text-3 group-hover:text-accent-primary transition-colors" />
@@ -1581,7 +1394,7 @@ export function Chat() {
                     <div className="rounded-2xl border-2 border-accent-primary bg-surface-0/95 overflow-hidden">
                       <div className="flex items-center gap-2 px-4 py-2 border-b-2 border-accent-primary/40 bg-black/30">
                         <Pin className="w-3.5 h-3.5 text-accent-primary fill-current flex-shrink-0" aria-hidden="true" />
-                        <span className="text-xs font-semibold uppercase tracking-wider text-accent-primary">Pinned Chat</span>
+                        <span className="text-xs font-semibold text-accent-primary">Pinned chat</span>
                         <span className="text-[10px] text-text-3 ml-auto">Read-only archive</span>
                       </div>
                       <div className="px-6 py-6 md:px-8 md:py-7 text-base font-medium text-text-1">
@@ -1592,7 +1405,7 @@ export function Chat() {
                           <h1 className="text-2xl md:text-3xl font-bold text-text-0 leading-tight tracking-tight">
                             {pinnedThread?.title || 'Untitled conversation'}
                           </h1>
-                          <p className="mt-2.5 text-[11px] uppercase tracking-[0.14em] text-text-3">
+                          <p className="mt-2.5 text-xs tracking-[0.14em] text-text-2">
                             {pinnedThread?.agent ? `By ${pinnedThread.agent}` : 'Archived conversation'}
                             {activePin.pinned_at && (
                               <>
@@ -1723,40 +1536,6 @@ export function Chat() {
               ) : (
               <div ref={composerAreaRef} className="relative z-10 shrink-0 p-3 md:p-4 border-t border-white/[0.06] bg-black/40 backdrop-blur-xl">
                 <div className="max-w-[960px] mx-auto relative">
-                  {/* Context file/folder !! autocomplete dropdown */}
-                  {contextOpen && filteredContextItems.length > 0 && (
-                    <div className="absolute bottom-full left-0 right-0 mb-1 rounded-xl border border-border-1 bg-surface-1 shadow-xl shadow-black/20 overflow-hidden z-50 max-h-64 overflow-y-auto" role="listbox" aria-label="Context files">
-                      <div className="px-4 py-1.5 text-[11px] font-semibold text-text-3 uppercase tracking-wider border-b border-border-0">
-                        Context
-                      </div>
-                      {filteredContextItems.map((item, i) => {
-                        const key = item.kind === 'file' ? `f-${item.file.id}` : `d-${item.folder.id}`;
-                        const name = item.kind === 'file' ? item.file.name : item.folder.name;
-                        const sub = item.kind === 'file' ? item.file.mime_type : `${item.files.length} file${item.files.length !== 1 ? 's' : ''}`;
-                        const isNested = item.kind === 'file' && item.file.folder_id;
-                        return (
-                          <button
-                            key={key}
-                            role="option"
-                            aria-selected={i === contextIndex}
-                            onClick={() => insertContextItem(item)}
-                            className={`w-full flex items-center justify-between gap-3 px-4 py-2 text-left transition-colors cursor-pointer ${
-                              i === contextIndex ? 'bg-accent-muted' : 'hover:bg-surface-2'
-                            } ${isNested ? 'pl-8' : ''}`}
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              {item.kind === 'folder'
-                                ? <FolderOpen className="w-4 h-4 text-accent-primary flex-shrink-0" />
-                                : <FileText className="w-4 h-4 text-text-3 flex-shrink-0" />
-                              }
-                              <span className="text-sm font-medium text-text-0 truncate">{name}{item.kind === 'folder' ? '/' : ''}</span>
-                            </div>
-                            <span className="text-xs text-text-3 flex-shrink-0">{sub}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
                   {/* Mention @ autocomplete dropdown */}
                   {mentionOpen && filteredMentionRoles.length > 0 && (
                     <div className="absolute bottom-full left-0 right-0 mb-1 rounded-xl border border-border-1 bg-surface-1 shadow-xl shadow-black/20 overflow-hidden z-50 max-h-64 overflow-y-auto" role="listbox" aria-label="Mention agents">
@@ -1785,13 +1564,13 @@ export function Chat() {
                       what is waiting is visible without opening anything. */}
                   {threadQueue.length > 0 && (
                     <div className="mb-2 space-y-1">
-                      <p className="flex items-center gap-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-text-3">
+                      <p className="flex items-center gap-1.5 px-1 text-xs font-semibold text-text-2">
                         <Clock className="w-3 h-3" aria-hidden="true" />
                         {threadQueue.length} queued — sent one at a time as each reply finishes
                       </p>
                       {threadQueue.map((q, i) => {
                         const extras =
-                          q.contextFiles.length + q.attachments.length + q.images.length +
+                          q.attachments.length + q.images.length +
                           q.directories.length;
                         return (
                           <div
@@ -1867,22 +1646,10 @@ export function Chat() {
                     </div>
                   )}
 
-                  {/* Pending attachments / context files strip */}
-                  {(pendingAttachments.length > 0 || attachedContextFiles.length > 0 || attachedDirectories.length > 0) && (
+                  {/* Pending attachments strip */}
+                  {(pendingAttachments.length > 0 || attachedDirectories.length > 0) && (
                     // Same quarter-height lift, scaled to the ~26px chips.
                     <div className="relative z-10 flex flex-wrap gap-1.5 px-3 -mt-1.5 mb-1">
-                      {attachedContextFiles.map(cf => (
-                        <span key={`ctx-${cf.id}`} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent-muted text-accent-text text-xs font-medium">
-                          <FileText className="w-3 h-3" />
-                          {cf.name}
-                          <button
-                            onClick={() => setAttachedContextFiles(prev => prev.filter(f => f.id !== cf.id))}
-                            className="ml-0.5 hover:text-red-400 cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </span>
-                      ))}
                       {attachedDirectories.map((dir, i) => (
                         <span key={`dir-${i}`} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-3 text-text-2 text-xs font-medium">
                           <FolderOpen className="w-3 h-3" />
@@ -1951,8 +1718,6 @@ export function Chat() {
                     aria-label="Message shortcuts"
                   >
                     <span className="font-medium text-text-2">@</span> agents
-                    <span aria-hidden="true"> · </span>
-                    <span className="font-medium text-text-2">!!</span> context
                   </div>
                   <div className="flex items-center justify-between px-3 pb-2.5 pt-1">
                     <div className="flex items-center gap-1">
@@ -2034,9 +1799,9 @@ export function Chat() {
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center text-center p-4 md:p-8">
               <div className="w-16 h-16 rounded-2xl bg-surface-2 flex items-center justify-center mb-4"><MessageSquare className="w-8 h-8 text-text-3" /></div>
-              <h2 className="text-lg font-semibold text-text-1 mb-1">No chat selected</h2>
-              <p className="text-sm text-text-2 mb-4 max-w-xs">Create a new chat or select an existing one to start talking with your AI agents.</p>
-              <Button onClick={createThread} icon={<Plus className="w-4 h-4" />}>New Chat</Button>
+              <h2 className="text-lg font-semibold text-text-0 mb-1 text-balance">{threads.length ? 'Pick up a chat' : 'Start your first chat'}</h2>
+              <p className="text-sm text-text-2 mb-5 max-w-xs text-balance">{threads.length ? 'Choose one from the list, or start a new one.' : 'Ask Chief anything. It answers or hands the work to the team.'}</p>
+              <Button onClick={createThread} icon={<Plus className="w-4 h-4" />}>New chat</Button>
             </div>
           )}
         </div>
@@ -2084,12 +1849,12 @@ export function Chat() {
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
-                  <span className="text-[10px] font-semibold text-text-3 uppercase tracking-wider [writing-mode:vertical-rl] rotate-180 select-none">Panel</span>
+                  <span className="text-xs font-semibold text-text-2 [writing-mode:vertical-rl] rotate-180 select-none">Panel</span>
                 </div>
               ) : (
                 <>
                   <div className="p-2 border-b border-border-0 flex items-center justify-between">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-text-3">Chat Panel</span>
+                    <span className="text-xs font-semibold text-text-2">Chat panel</span>
                     <div className="flex items-center gap-1">
                       <button onClick={() => setRightPanelCollapsed(true)} className="hidden md:block p-1 rounded text-text-3 hover:text-text-1 hover:bg-surface-2 transition-colors cursor-pointer" aria-label="Collapse panel">
                         <ChevronRight className="w-4 h-4" />
@@ -2108,7 +1873,7 @@ export function Chat() {
                       >
                         {sectionAgents ? <ChevronDown className="w-3 h-3 text-text-3" /> : <ChevronRight className="w-3 h-3 text-text-3" />}
                         <Users className="w-3.5 h-3.5 text-text-3" />
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-text-2 flex-1">Agents in Chat</span>
+                        <span className="text-xs font-semibold text-text-2 flex-1">Agents in chat</span>
                         {members.length > 0 && <span className="text-[10px] text-text-3">{members.length}</span>}
                       </button>
                       {sectionAgents && (
@@ -2149,67 +1914,6 @@ export function Chat() {
                       )}
                     </div>
 
-                    {/* Context */}
-                    <div className="border-b border-border-0">
-                      <button
-                        onClick={() => setSectionContext(p => !p)}
-                        className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-surface-2 transition-colors cursor-pointer"
-                      >
-                        {sectionContext ? <ChevronDown className="w-3 h-3 text-text-3" /> : <ChevronRight className="w-3 h-3 text-text-3" />}
-                        <FolderOpen className="w-3.5 h-3.5 text-text-3" />
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-text-2 flex-1">Context</span>
-                        {filteredContextItems.filter(i => i.kind === 'file').length > 0 && (
-                          <span className="text-[10px] text-text-3">{filteredContextItems.filter(i => i.kind === 'file').length}</span>
-                        )}
-                      </button>
-                      {sectionContext && (
-                        // Capped: a large library would otherwise push Tasks
-                        // off the bottom of the panel entirely.
-                        <div className="px-2 pb-2 space-y-0.5 max-h-[300px] overflow-y-auto">
-                          {contextPanelFiles.length === 0 ? (
-                            <p className="text-[11px] text-text-3 px-2 py-1">No context files</p>
-                          ) : (
-                            contextPanelFiles.map(file => {
-                              const isAttached = attachedContextFiles.some(f => f.id === file.id);
-                              const folderName = contextFileFolder.get(file.id);
-                              return (
-                                <button
-                                  key={file.id}
-                                  onClick={() => {
-                                    if (isAttached) {
-                                      setAttachedContextFiles(prev => prev.filter(f => f.id !== file.id));
-                                    } else {
-                                      setAttachedContextFiles(prev => [...prev, file]);
-                                    }
-                                  }}
-                                  className={`w-full flex items-center gap-1.5 text-left px-2 py-1 rounded-md text-[11px] transition-colors cursor-pointer ${
-                                    isAttached ? 'bg-accent-muted text-accent-text' : 'text-text-2 hover:bg-surface-2'
-                                  }`}
-                                  title={file.name}
-                                >
-                                  <FileText className="w-3 h-3 flex-shrink-0" aria-hidden="true" />
-                                  <span className="truncate flex-1 min-w-0">{file.name}</span>
-                                  {/* A span carries the tooltip rather than the
-                                      icon: a title on the wrapper reliably
-                                      overrides the row's own title, where an
-                                      SVG <title> child does not everywhere. */}
-                                  {folderName && (
-                                    <span
-                                      className="flex-shrink-0 text-text-3"
-                                      title={folderName}
-                                      aria-label={`In folder ${folderName}`}
-                                    >
-                                      <FolderOpen className="w-3 h-3" aria-hidden="true" />
-                                    </span>
-                                  )}
-                                </button>
-                              );
-                            })
-                          )}
-                        </div>
-                      )}
-                    </div>
-
                     {/* Todo Lists */}
                     <div>
                       <button
@@ -2218,7 +1922,7 @@ export function Chat() {
                       >
                         {sectionTodos ? <ChevronDown className="w-3 h-3 text-text-3" /> : <ChevronRight className="w-3 h-3 text-text-3" />}
                         <ListTodo className="w-3.5 h-3.5 text-text-3" />
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-text-2 flex-1">Tasks</span>
+                        <span className="text-xs font-semibold text-text-2 flex-1">Tasks</span>
                         {todoLists.length > 0 && <span className="text-[10px] text-text-3">{todoLists.length}</span>}
                       </button>
                       {sectionTodos && (
@@ -2318,7 +2022,7 @@ export function Chat() {
         </div>
       </Modal>
 
-      <Modal open={!!deleteTarget} onClose={() => setDeleteTarget(null)} title="Delete Chat" size="sm">
+      <Modal open={!!deleteTarget} onClose={() => setDeleteTarget(null)} title="Delete chat" size="sm">
         <div className="space-y-4">
           <p className="text-sm text-text-2">
             Are you sure you want to delete <span className="font-medium text-text-1">"{deleteTarget?.title}"</span>? All messages in this chat will be permanently removed.
@@ -2330,7 +2034,7 @@ export function Chat() {
         </div>
       </Modal>
 
-      <Modal open={showCompactConfirm} onClose={() => setShowCompactConfirm(false)} title="Compact Chat" size="sm">
+      <Modal open={showCompactConfirm} onClose={() => setShowCompactConfirm(false)} title="Compact chat" size="sm">
         <div className="space-y-4">
           <p className="text-sm text-text-2">
             This will summarize all messages into a single compact summary. This cannot be undone.

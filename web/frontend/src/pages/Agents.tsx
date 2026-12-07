@@ -129,7 +129,7 @@ function CreateAgentModal({
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Create Agent" size="md">
+    <Modal open={open} onClose={onClose} title="Create agent" size="md">
       <div className="space-y-5">
         <div>
           <label className="block text-xs font-medium text-text-1 mb-2">
@@ -198,7 +198,7 @@ function CreateAgentModal({
           placeholder="e.g. Project Manager"
         />
         <Textarea
-          label="System Prompt"
+          label="System prompt"
           value={systemPrompt}
           onChange={(e) => setSystemPrompt(e.target.value)}
           placeholder="You are a helpful AI assistant that..."
@@ -250,7 +250,7 @@ function CreateAgentModal({
             disabled={!name.trim()}
             icon={<Plus className="w-4 h-4" />}
           >
-            Create Agent
+            Create agent
           </Button>
         </div>
       </div>
@@ -263,11 +263,11 @@ const PAGE_SIZE = 12;
 function ChiefBadge() {
   return (
     <span
-      className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded bg-accent-primary/20 text-accent-primary font-medium"
+      className="inline-flex flex-shrink-0 items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-md bg-accent-muted text-accent-text font-medium"
       title="Default agent: messages without an @mention go here"
     >
-      <Shield className="w-2.5 h-2.5" aria-hidden="true" />
-      Chief of Staff
+      <Shield className="w-3 h-3" aria-hidden="true" />
+      Chief
     </span>
   );
 }
@@ -338,18 +338,20 @@ export function Agents() {
             </div>
           </div>
           <div className="flex items-center gap-3 md:gap-4 mb-3">
-            <img src={role.avatar_path} alt={role.name} className="w-12 h-12 md:w-14 md:h-14 rounded-2xl shadow-lg flex-shrink-0" />
+            <img src={role.avatar_path} alt="" className="w-12 h-12 md:w-14 md:h-14 rounded-2xl shadow-lg flex-shrink-0" />
             <div className="pr-14 flex-1 min-w-0">
-              <h3 className="text-lg md:text-xl font-bold text-text-0 truncate">{role.name}</h3>
-              {role.slug === chiefSlug && <ChiefBadge />}
+              <div className="flex items-center gap-2 min-w-0">
+                <h3 className="text-lg font-bold text-text-0 truncate">{role.name}</h3>
+                {role.slug === chiefSlug && <ChiefBadge />}
+              </div>
+              <p className="flex items-center gap-1 mt-0.5 text-xs text-text-2 truncate">
+                <Cpu className="w-3 h-3 flex-shrink-0" aria-hidden="true" />
+                {formatProviderName(role.provider || "")} · {formatModelName(role.model)}
+              </p>
             </div>
           </div>
-          <p className="text-sm text-text-2 line-clamp-1 mb-3 leading-snug">{role.description}</p>
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="inline-flex items-center gap-1 text-[10px] text-text-3 font-medium">
-              <Cpu className="w-3 h-3" />
-              {formatProviderName(role.provider || "")} · {formatModelName(role.model)}
-            </span>
+          <p className="text-sm text-text-2 line-clamp-2 min-h-[2.5rem] leading-snug text-pretty">{role.description}</p>
+          <div className="flex items-center gap-2 flex-wrap empty:hidden mt-3">
             {role.workspace_id && (
               <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-surface-2 text-text-3" title="Only available in this workspace">
                 {workspaceNames[role.workspace_id] || "Workspace-only"}
@@ -456,7 +458,7 @@ export function Agents() {
                 onClick={() => setCreateOpen(true)}
                 icon={<Plus className="w-4 h-4" />}
               >
-                Add Agent
+                Add agent
               </Button>
             </div>
             <FolderFilter

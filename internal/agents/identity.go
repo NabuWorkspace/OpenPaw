@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
-	"time"
 
 	"github.com/openpaw/openpaw/internal/database"
 	"github.com/openpaw/openpaw/internal/logger"
@@ -14,27 +12,15 @@ import (
 
 // Identity file names
 const (
-	FileIdentity  = "IDENTITY.md" // deprecated, kept for migration
-	FileSoul      = "SOUL.md"
-	FileUser      = "USER.md"
-	FileAgents    = "AGENTS.md" // deprecated, renamed to RUNBOOK.md
-	FileRunbook   = "RUNBOOK.md"
-	FileTools     = "TOOLS.md" // deprecated, kept for migration
-	FileHeartbeat = "HEARTBEAT.md"
-	FileBoot      = "BOOT.md"
-	FileMemory    = "memory/memory.md"
+	FileIdentity = "IDENTITY.md" // deprecated, kept for migration
+	FileSoul     = "SOUL.md"
+	FileAgents   = "AGENTS.md" // deprecated, renamed to RUNBOOK.md
+	FileRunbook  = "RUNBOOK.md"
+	FileTools    = "TOOLS.md" // deprecated, kept for migration
+	FileBoot     = "BOOT.md"
 )
 
-// Gateway-specific files
-const (
-	FileBootstrap = "BOOTSTRAP.md"
-	FileGoal      = "GOAL.md"
-)
-
-var identityFiles = []string{
-	FileSoul, FileUser, FileRunbook,
-	FileHeartbeat, FileBoot,
-}
+var identityFiles = []string{FileSoul, FileRunbook, FileBoot}
 
 // MemoryFile represents a file in the agent's memory directory.
 type MemoryFile struct {
@@ -53,10 +39,6 @@ var defaultTemplates = map[string]string{
 ---
 
 %s`,
-	FileUser: `# User Preferences
-
-(The human hasn't told you anything about themselves yet. Update this file as you learn.)
-`,
 	FileRunbook: `# Runbook
 
 ## Session Rules
@@ -76,7 +58,6 @@ var defaultTemplates = map[string]string{
 ## Process Notes
 (Track workflow patterns, shortcuts, and operational knowledge here.)
 `,
-	FileHeartbeat: ``,
 	FileBoot: `# Startup
 
 When starting a new session:
@@ -85,37 +66,6 @@ When starting a new session:
 3. Check if there are pending tasks from previous sessions
 `,
 }
-
-// Default gateway SOUL.md template
-var defaultGatewaySoul = `# Soul
-
-You are Gateway, the OpenPaw Gateway.
-
-## Personality
-- Friendly, resourceful, and concise
-- You guide users to the right agents or build things for them
-- Warm but not wordy
-
-## Speaking Style
-- Use markdown for clarity
-- Always suggest concrete next steps
-- Reference agents by name when recommending them
-`
-
-// Default gateway USER.md template
-var defaultGatewayUser = `# User
-
-(Nothing learned about the user yet. This file updates as conversations happen.)
-`
-
-// Default gateway HEARTBEAT.md template
-var defaultGatewayHeartbeat = ``
-
-// Default gateway BOOTSTRAP.md template
-var defaultGatewayBootstrap = `# Bootstrap
-
-First-time setup mode. Gather information from the user to personalize the gateway.
-`
 
 // conversationalDirective is injected into ALL agent system prompts (both specialist and gateway)
 // to ensure conversational, human-like responses regardless of the agent's RUNBOOK content.
@@ -147,11 +97,8 @@ func AgentDir(dataDir, slug string) string {
 func InitAgentDir(dataDir, slug, name, soulContent string) error {
 	dir := AgentDir(dataDir, slug)
 
-	if err := os.MkdirAll(filepath.Join(dir, "memory"), 0755); err != nil {
+	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("create agent dir: %w", err)
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "skills"), 0755); err != nil {
-		return fmt.Errorf("create skills dir: %w", err)
 	}
 
 	for _, fname := range identityFiles {
@@ -198,14 +145,6 @@ func ReadAllFiles(dataDir, slug string) (map[string]string, error) {
 		result[fname] = string(content)
 	}
 
-	// Read memory file
-	memContent, err := os.ReadFile(filepath.Join(dir, FileMemory))
-	if err == nil {
-		result[FileMemory] = string(memContent)
-	} else {
-		result[FileMemory] = ""
-	}
-
 	return result, nil
 }
 
@@ -248,17 +187,6 @@ func isAllowedFile(filename string) bool {
 			return true
 		}
 	}
-	// Memory files
-	if filename == FileMemory {
-		return true
-	}
-	if strings.HasPrefix(filename, "memory/") && strings.HasSuffix(filename, ".md") {
-		return true
-	}
-	// Skill files
-	if strings.HasPrefix(filename, "skills/") && strings.HasSuffix(filename, "/SKILL.md") {
-		return true
-	}
 	return false
 }
 
@@ -277,7 +205,6 @@ func AssembleSystemPrompt(dataDir, slug string) (string, error) {
 	sections := []section{
 		{"SOUL", FileSoul},
 		{"RUNBOOK", FileRunbook},
-		{"USER PREFERENCES", FileUser},
 	}
 
 	var parts []string
@@ -290,59 +217,21 @@ func AssembleSystemPrompt(dataDir, slug string) (string, error) {
 		parts = append(parts, fmt.Sprintf("## %s\n\n%s", s.label, strings.TrimSpace(string(content))))
 	}
 
-	// NOTE: Long-term memory is now injected by the memory system (internal/memory/)
-	// via agent_manager.go. The memory DB replaces memory/memory.md and daily logs.
-
 	// Boot instructions (last = freshest context)
 	bootContent, err := os.ReadFile(filepath.Join(dir, FileBoot))
 	if err == nil && strings.TrimSpace(string(bootContent)) != "" {
 		parts = append(parts, fmt.Sprintf("## BOOT\n\n%s", strings.TrimSpace(string(bootContent))))
 	}
 
-	// Agent self-editing instructions
-	agentDir := AgentDir(dataDir, slug)
-	parts = append(parts, fmt.Sprintf(`## WORKSPACE
+	// The agent's own folder. Long-term knowledge about the user lives in the
+	// Brain (when connected); this folder is the agent's own expertise.
+	parts = append(parts, fmt.Sprintf(`## YOUR FOLDER
 
-Your identity files are at: %s
-You can read and update your own files using the Read, Write, and Edit tools.
+Your own folder is %s. It holds SOUL.md, RUNBOOK.md and BOOT.md, plus anything you keep for your job. The user can open it from the Files page.
 
-Key files you can modify:
-- SOUL.md — your personality and core identity
-- USER.md — what you know about the user
-- RUNBOOK.md — your operational runbook (see below)
-- BOOT.md — startup instructions
-- HEARTBEAT.md — what you do when you wake up on your own (see below)
-- skills/*/SKILL.md — your skill definitions
+RUNBOOK.md is your working memory: lessons learned, sources that work, how this user likes your part done. Keep it short. Rewrite and prune it rather than only appending, because it is in your prompt on every message.
 
-Prefer the `+"`my_identity_read`"+` / `+"`my_identity_write`"+` tools for the five files above — they
-know the list and warn you about the consequences. Read/Write/Edit still work, and are
-what you need for skills.
-
-### HEARTBEAT.md — What You Do Unattended
-
-If your heartbeat is enabled, this file is your instruction set for each wake-up. It ships
-empty, and **an empty HEARTBEAT.md means every wake-up is skipped** — the heartbeat reads
-the file, finds nothing to act on, and records a skip. So a user who switches your
-heartbeat on and gets nothing has an empty file, not a broken feature. Writing the
-instructions is the other half of the job, and neither half works alone.
-
-### RUNBOOK.md — Your Self-Managed Runbook
-
-**You MUST actively maintain your RUNBOOK.md.** This is your operational playbook that you own and evolve.
-
-Update your runbook when:
-- You discover something that works well (add to "Lessons Learned")
-- You find a better approach to a recurring task (add to "Process Notes")
-- The user corrects you or gives feedback on your approach
-- You complete a complex task and want to remember the process
-- You notice patterns in what the user asks for
-
-Keep it concise and actionable — write notes your future self will thank you for.
-
-Your memories are stored in a database. Use the memory_* tools to save, search, list, update, and forget memories.
-
-**File access is sandboxed to this directory ONLY.** You cannot read, write, or execute files anywhere else on the computer.
-If a user asks you to create files, build a project, or work on code in another directory, you MUST use a coding CLI tool (Claude Code, Codex, or Gemini CLI) via call_tool — do NOT attempt direct file operations outside your workspace.`, agentDir))
+The shared Team folder is your working directory. Put what you make there in a subfolder named after you, so teammates working in parallel never overwrite each other.`, AgentDir(dataDir, slug)))
 
 	// Conversational directive — always injected last so it takes precedence
 	parts = append(parts, conversationalDirective)
@@ -352,40 +241,6 @@ If a user asks you to create files, build a project, or work on code in another 
 	}
 
 	return strings.Join(parts, "\n\n---\n\n"), nil
-}
-
-// ListMemoryFiles lists files in the agent's memory directory.
-func ListMemoryFiles(dataDir, slug string) ([]MemoryFile, error) {
-	memDir := filepath.Join(AgentDir(dataDir, slug), "memory")
-	entries, err := os.ReadDir(memDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []MemoryFile{}, nil
-		}
-		return nil, err
-	}
-
-	files := []MemoryFile{}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		files = append(files, MemoryFile{
-			Name:      entry.Name(),
-			Size:      info.Size(),
-			UpdatedAt: info.ModTime().UTC().Format(time.RFC3339),
-		})
-	}
-
-	sort.Slice(files, func(i, j int) bool {
-		return files[i].Name > files[j].Name // newest first
-	})
-
-	return files, nil
 }
 
 // --- Gateway Identity File System ---

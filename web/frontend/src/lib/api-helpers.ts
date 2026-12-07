@@ -1,18 +1,9 @@
 import { api, getCSRFToken, ApiError } from './api';
 import type {
-  ContextTree,
-  ContextFile,
-  ContextFolder,
   ChatAttachment,
   PastedImage,
-  MemoryFile,
-  MemoryItem,
   ThreadMember,
   AppNotification,
-  HeartbeatConfig,
-  DreamingConfig,
-  DreamRun,
-  HeartbeatExecutionPage,
   TodoList,
   TodoItem,
   TodoAttachment,
@@ -29,38 +20,6 @@ const BASE_URL = '/api/v1';
 
 // Context API helpers
 export const contextApi = {
-  tree: () => api.get<ContextTree>('/context/tree'),
-  listFiles: () => api.get<ContextFile[]>('/context/files'),
-  getFile: (id: string) => api.get<{ file: ContextFile; content?: string }>(`/context/files/${id}`),
-  updateFile: (id: string, data: { name?: string; content?: string }) => api.put(`/context/files/${id}`, data),
-  deleteFile: (id: string) => api.delete(`/context/files/${id}`),
-  moveFile: (id: string, folderId: string | null) => api.put(`/context/files/${id}/move`, { folder_id: folderId }),
-  createFolder: (name: string, parentId?: string) => api.post<ContextFolder>('/context/folders', { name, parent_id: parentId }),
-  updateFolder: (id: string, data: { name?: string; parent_id?: string }) => api.put(`/context/folders/${id}`, data),
-  deleteFolder: (id: string) => api.delete(`/context/folders/${id}`),
-  getAboutYou: () => api.get<{ content: string }>('/context/about-you'),
-  updateAboutYou: (content: string) => api.put<{ status: string }>('/context/about-you', { content }),
-  uploadFile: async (file: File, folderId?: string): Promise<ContextFile> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    if (folderId) formData.append('folder_id', folderId);
-    const headers: Record<string, string> = {};
-    const csrf = getCSRFToken();
-    if (csrf) headers['X-CSRF-Token'] = csrf;
-    const res = await fetch(`${BASE_URL}/context/files`, {
-      method: 'POST',
-      headers,
-      body: formData,
-      credentials: 'same-origin',
-    });
-    if (!res.ok) {
-      const body = await res.text();
-      let message = `Upload failed: ${res.status}`;
-      try { const json = JSON.parse(body); message = json.error || message; } catch (e) { console.warn('contextApi.uploadFile: failed to parse error response:', e); }
-      throw new ApiError(res.status, message);
-    }
-    return res.json();
-  },
   uploadChatAttachment: async (file: File, messageId: string): Promise<ChatAttachment> => {
     const formData = new FormData();
     formData.append('file', file);
@@ -107,7 +66,6 @@ export const contextApi = {
     }
     return res.json();
   },
-  rawFileUrl: (id: string) => `${BASE_URL}/context/files/${id}/raw`,
   attachmentUrl: (id: string) => `${BASE_URL}/chat/attachments/${id}`,
 };
 
@@ -117,17 +75,6 @@ export const agentFiles = {
   get: (slug: string, filename: string) => api.get<{ filename: string; content: string }>(`/agent-roles/${slug}/files/${filename}`),
   update: (slug: string, filename: string, content: string) => api.put<{ filename: string; status: string }>(`/agent-roles/${slug}/files/${filename}`, { content }),
   init: (slug: string) => api.post<{ status: string }>(`/agent-roles/${slug}/files/init`),
-  listMemory: (slug: string) => api.get<MemoryFile[]>(`/agent-roles/${slug}/memory`),
-};
-
-// Agent SQLite memory helpers
-export const agentMemories = {
-  list: (slug: string, category?: string) => {
-    const params = category ? `?category=${encodeURIComponent(category)}` : '';
-    return api.get<MemoryItem[]>(`/agent-roles/${slug}/memories${params}`);
-  },
-  stats: (slug: string) => api.get<{ total_active: number; total_archived: number; categories: Record<string, number> }>(`/agent-roles/${slug}/memories/stats`),
-  delete: (slug: string, memoryId: string) => api.delete(`/agent-roles/${slug}/memories/${memoryId}`),
 };
 
 // Thread members helpers
@@ -185,39 +132,6 @@ export const todoApi = {
     api.delete(`/todo-lists/${listId}/items/${itemId}`),
   reorderItems: (listId: string, items: { id: string; sort_order: number }[]) =>
     api.put<{ status: string }>(`/todo-lists/${listId}/items/reorder`, { items }),
-};
-
-// Heartbeat API helpers
-export const heartbeatApi = {
-  getConfig: () => api.get<HeartbeatConfig>('/heartbeat/config'),
-  updateConfig: (cfg: Partial<HeartbeatConfig>) => api.put<HeartbeatConfig>('/heartbeat/config', cfg),
-  listExecutions: (params?: { limit?: number; offset?: number; q?: string; status?: string; agent?: string }) => {
-    const p = new URLSearchParams();
-    if (params?.limit) p.set('limit', String(params.limit));
-    if (params?.offset) p.set('offset', String(params.offset));
-    if (params?.q) p.set('q', params.q);
-    if (params?.status) p.set('status', params.status);
-    if (params?.agent) p.set('agent', params.agent);
-    const qs = p.toString();
-    return api.get<HeartbeatExecutionPage>(`/heartbeat/history${qs ? '?' + qs : ''}`);
-  },
-  runNow: () => api.post<{ status: string }>('/heartbeat/run-now'),
-};
-
-// Dreaming API helpers — scheduled memory consolidation. Config values are
-// strings on the wire (the settings table is text-only), so callers send
-// 'true'/'false' rather than booleans.
-export const dreamingApi = {
-  getConfig: () => api.get<DreamingConfig>('/dreaming/config'),
-  updateConfig: (cfg: Partial<DreamingConfig>) => api.put<DreamingConfig>('/dreaming/config', cfg),
-  listRuns: (params?: { limit?: number; agent?: string }) => {
-    const p = new URLSearchParams();
-    if (params?.limit) p.set('limit', String(params.limit));
-    if (params?.agent) p.set('agent', params.agent);
-    const qs = p.toString();
-    return api.get<DreamRun[]>(`/dreaming/runs${qs ? '?' + qs : ''}`);
-  },
-  runNow: () => api.post<{ status: string }>('/dreaming/run-now'),
 };
 
 // Workspaces API helpers — the active workspace scopes chats/dashboards/context

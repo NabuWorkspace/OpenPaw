@@ -73,25 +73,17 @@ func TestActiveAutomationReportsRunningWork(t *testing.T) {
 		"INSERT INTO schedule_executions (id, schedule_id, status, started_at) VALUES (?, ?, 'success', ?)",
 		"exec-done", "sched-1", now,
 	)
-	h.db.Exec(
-		"INSERT INTO heartbeat_executions (id, agent_role_slug, status, started_at) VALUES (?, ?, 'running', ?)",
-		"hb-run", "researcher", now,
-	)
-
 	got := activeAutomation(t, h)
-	if len(got) != 2 {
-		t.Fatalf("got %d runs, want 2: %+v", len(got), got)
+	if len(got) != 1 {
+		t.Fatalf("got %d runs, want 1: %+v", len(got), got)
 	}
 
-	sched, hb := got[0], got[1]
+	sched := got[0]
 	if sched.Kind != "schedule" || sched.ID != "exec-run" {
 		t.Errorf("schedule entry = %+v", sched)
 	}
 	if sched.Label != "Morning digest" || sched.Detail != "Research Assistant" {
 		t.Errorf("schedule label/detail = %q/%q", sched.Label, sched.Detail)
-	}
-	if hb.Kind != "heartbeat" || hb.ID != "hb-run" || hb.Label != "Research Assistant" {
-		t.Errorf("heartbeat entry = %+v", hb)
 	}
 }
 
@@ -102,8 +94,11 @@ func TestActiveAutomationIgnoresStaleRuns(t *testing.T) {
 	stale := time.Now().UTC().Add(-staleRunAfter - time.Minute)
 
 	h.db.Exec(
-		"INSERT INTO heartbeat_executions (id, agent_role_slug, status, started_at) VALUES (?, ?, 'running', ?)",
-		"hb-stale", "ghost", stale,
+		"INSERT INTO schedules (id, name, cron_expr, type, agent_role_slug, prompt_content) VALUES ('s-stale', 'x', '0 0 9 * * *', 'prompt', 'ghost', 'go')",
+	)
+	h.db.Exec(
+		"INSERT INTO schedule_executions (id, schedule_id, status, started_at) VALUES (?, ?, 'running', ?)",
+		"exec-stale", "s-stale", stale,
 	)
 
 	if got := activeAutomation(t, h); len(got) != 0 {

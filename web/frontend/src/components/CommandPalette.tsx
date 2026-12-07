@@ -201,10 +201,10 @@ export function CommandPalette() {
       return;
     }
     close();
-    const params = new URLSearchParams({ tab: 'directory', dir: result.dir_id });
+    const params = new URLSearchParams({ dir: result.dir_id });
     if (result.is_dir) params.set('focus', result.path);
     else params.set('file', result.path);
-    navigate(`/knowledge-base?${params.toString()}`);
+    navigate(`/files?${params.toString()}`);
   };
 
   const copyPath = async (event: React.MouseEvent<HTMLButtonElement>, path: string) => {
@@ -300,7 +300,7 @@ export function CommandPalette() {
             return (
               <div key={item.id}>
                 {showGroup && (
-                  <p className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-text-3">
+                  <p className="px-3 pb-1 pt-2 text-xs font-semibold tracking-[0.14em] text-text-2">
                     {group}
                   </p>
                 )}

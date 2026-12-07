@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -102,7 +101,8 @@ func runJSONL(cmd *exec.Cmd, stdin string, onLine func(line []byte)) (string, er
 	}
 
 	setupProcessGroup(cmd)
-	cmd.Env = os.Environ()
+	// Callers add their own variables (MCP secrets, tool timeouts); a nil Env
+	// already inherits the parent environment, so never reset it here.
 
 	if err := cmd.Start(); err != nil {
 		return "", err

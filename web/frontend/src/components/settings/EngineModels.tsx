@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Cpu, Save, Loader2, Check } from 'lucide-react';
+import { Save, Loader2, Check } from 'lucide-react';
 import { Card } from '../Card';
 import { Button } from '../Button';
 import { api } from '../../lib/api';
@@ -119,17 +119,10 @@ export function EngineModels() {
 
   return (
     <Card>
-      <div className="flex items-center gap-3 mb-1">
-        <div className="w-8 h-8 rounded-lg bg-accent-muted flex items-center justify-center">
-          <Cpu className="w-4 h-4 text-accent-primary" />
-        </div>
-        <div>
-          <h3 className="text-sm font-semibold text-text-1">Models per engine</h3>
-          <p className="text-xs text-text-3">
-            Each engine remembers its own models. Switching engine switches models with it.
-          </p>
-        </div>
-      </div>
+      <h3 className="text-sm font-semibold text-text-1 mb-1">Models per engine</h3>
+      <p className="text-xs text-text-3 mb-1">
+        Each engine remembers its own models. Switching engine switches models with it.
+      </p>
 
       <div
         role="radiogroup"
@@ -152,7 +145,7 @@ export function EngineModels() {
             >
               {engineLabel(name)}
               {name === active && (
-                <span className="text-[9px] uppercase tracking-wide text-text-3">in use</span>
+                <span className="text-xs text-text-2">in use</span>
               )}
             </button>
           );
@@ -170,7 +163,7 @@ export function EngineModels() {
         {field(
           'engine-gateway-model',
           'Background model',
-          'Summaries, memory capture, compaction and dreaming. Runs often, so a fast model pays off.',
+          'Chat titles, summaries and compaction. Runs often, so a fast model pays off.',
           gateway,
           setGateway,
         )}

@@ -26,6 +26,12 @@ type AgentConfig struct {
 	SandboxPaths []string
 	// ReadOnly runs the CLI with a read-only sandbox (one-shot helper calls).
 	ReadOnly bool
+	// MCPServers names the user's own MCP servers (from ~/.claude.json) this
+	// agent is connected to, e.g. "wynter-brain". agy loads its own set.
+	MCPServers []string
+	// MCPDenyTools blocks specific tools per server, e.g. Brain writes for
+	// teammates and scheduled runs.
+	MCPDenyTools map[string][]string
 	// ExtraDirs are additional absolute paths (beyond WorkDir) a CLI provider
 	// should grant the agent access to — e.g. Claude Code's --add-dir. Ignored
 	// by providers without an equivalent flag.
