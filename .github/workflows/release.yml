@@ -16,9 +16,10 @@ jobs:
             goos: darwin
             goarch: arm64
             artifact: openpaw-darwin-arm64
-          - runner: macos-14
+          - runner: macos-latest
             goos: darwin
             goarch: amd64
+            cc: clang -arch x86_64
             artifact: openpaw-darwin-x64
           - runner: ubuntu-latest
             goos: linux
@@ -58,6 +59,7 @@ jobs:
           CGO_ENABLED: "1"
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+          CC: ${{ matrix.cc }}
         shell: bash
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
