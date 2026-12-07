@@ -83,15 +83,6 @@ func (h *Hub) Run() {
 	}
 }
 
-// Stop signals the Hub.Run goroutine to exit.
-func (h *Hub) Stop() {
-	select {
-	case <-h.done:
-	default:
-		close(h.done)
-	}
-}
-
 func (h *Hub) Broadcast(msg Message) {
 	data, err := json.Marshal(msg)
 	if err != nil {
@@ -99,31 +90,6 @@ func (h *Hub) Broadcast(msg Message) {
 		return
 	}
 	h.broadcast <- data
-}
-
-// BroadcastToTopic sends a message only to clients subscribed to the given topic.
-func (h *Hub) BroadcastToTopic(topic string, msg Message) {
-	data, err := json.Marshal(msg)
-	if err != nil {
-		logger.Error("Failed to marshal topic broadcast: %v", err)
-		return
-	}
-	h.mu.Lock()
-	for client := range h.clients {
-		client.topMu.Lock()
-		subscribed := client.topics[topic]
-		client.topMu.Unlock()
-		if !subscribed {
-			continue
-		}
-		select {
-		case client.send <- data:
-		default:
-			close(client.send)
-			delete(h.clients, client)
-		}
-	}
-	h.mu.Unlock()
 }
 
 func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request) {

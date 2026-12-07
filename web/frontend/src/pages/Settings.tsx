@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router";
 import { generateTheme } from "../lib/theme";
 import {
@@ -6,13 +6,8 @@ import {
   Settings2,
   Bell,
   Paintbrush,
-  Shield,
-  Server,
   Info,
   Save,
-  Database,
-  HardDrive,
-  Download,
   Upload,
   RotateCcw,
   SwatchBook,
@@ -25,22 +20,12 @@ import {
   CheckCircle,
   Trash2,
   Skull,
-  Bot,
-  Wifi,
-  Globe,
-  Smartphone,
-  ExternalLink,
-  Play,
-  GitBranch,
   Loader2,
   Terminal,
-  Cloud,
-  Sparkles,
-  Pencil,
   Moon,
   Keyboard,
+  Cpu,
 } from "lucide-react";
-import { QRCodeSVG } from "qrcode.react";
 import { Toggle } from "../components/Toggle";
 import { Header } from "../components/Header";
 import { Button } from "../components/Button";
@@ -53,18 +38,8 @@ import { DataTable } from "../components/DataTable";
 import { LoadingSpinner } from "../components/LoadingSpinner";
 import { useAuth } from "../contexts/AuthContext";
 import { useDesign } from "../contexts/DesignContext";
-import { api, type SystemInfo, type WSMessage } from "../lib/api";
-import { useWebSocket } from "../lib/useWebSocket";
-import type { UpdateCheckResponse, AgentRole } from "../lib/types";
+import { api } from "../lib/api";
 import { useToast } from "../components/Toast";
-import { CompanionWizard } from "../components/companion/CompanionWizard";
-import { SpriteAnimation } from "../components/companion/SpriteAnimation";
-import {
-  companionStore,
-  useCompanionStore,
-  clipForName,
-  type PixelLabCharacter,
-} from "../lib/companionStore";
 import {
   isNotificationSoundEnabled,
   setNotificationSoundEnabled,
@@ -72,36 +47,20 @@ import {
   getNotificationVolume,
   setNotificationVolume,
 } from "../lib/pushNotifications";
-import { isTauri } from "../lib/tauri";
-import { RemoteAccessCard } from "../components/RemoteAccessCard";
 import { EngineModels } from "../components/settings/EngineModels";
-import { StudioProviders } from "../components/settings/StudioProviders";
-import { BackgroundGenerator } from "../components/settings/BackgroundGenerator";
+import { ENGINES, engineLabel, engineReady, fetchEngineInfo, type EngineInfo } from "../lib/provider";
 import { Dreaming } from "../components/settings/Dreaming";
 import { useHotkeys, type HotkeysValue } from "../contexts/hotkeys";
 import { APP_NAV_ITEMS, hotkeyLabel, navigationHotkeyLabel, type HotkeyModifier } from "../lib/app-navigation";
 
-// Tailscale remote access is for the npx/web-served build. The desktop (Tauri)
-// app has its own TBD mobile-connection story, so hide Tailscale there.
-const IS_DESKTOP_APP =
-  isTauri() ||
-  (typeof document !== "undefined" &&
-    document.documentElement.hasAttribute("data-desktop"));
-
 const TABS = [
   { id: "profile", label: "Profile", icon: User },
   { id: "general", label: "General", icon: Settings2 },
-  { id: "keyboard", label: "Keyboard", icon: Keyboard },
-  { id: "notifications", label: "Notifications", icon: Bell },
-  { id: "network", label: "Network", icon: Wifi },
-  { id: "models", label: "AI Models", icon: Bot },
+  { id: "engines", label: "Engines", icon: Cpu },
   { id: "dreaming", label: "Dreaming", icon: Moon },
   { id: "design", label: "Design", icon: Paintbrush },
-  { id: "companion", label: "Companion", icon: Sparkles },
-  { id: "security", label: "Security", icon: Shield },
-  { id: "system", label: "System", icon: Server },
-  { id: "backup", label: "Backup", icon: HardDrive },
-  { id: "about", label: "About", icon: Info },
+  { id: "keyboard", label: "Keyboard", icon: Keyboard },
+  { id: "notifications", label: "Notifications", icon: Bell },
   { id: "danger", label: "Danger", icon: Skull },
 ] as const;
 
@@ -308,7 +267,6 @@ function GeneralTab() {
   const [bindAddress, setBindAddress] = useState("127.0.0.1");
   const [port, setPort] = useState("41295");
   const [dataDir, setDataDir] = useState("");
-  const [confirmationEnabled, setConfirmationEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -322,13 +280,6 @@ function GeneralTab() {
         setDataDir(data.data_dir || "");
       })
       .catch(() => {});
-    api
-      .get<Record<string, string>>("/settings")
-      .then((data) => {
-        if (data.confirmation_enabled === "false")
-          setConfirmationEnabled(false);
-      })
-      .catch(() => {});
   }, []);
 
   const save = async () => {
@@ -337,9 +288,6 @@ function GeneralTab() {
       await api.put("/settings/general", {
         bind_address: bindAddress,
         port: parseInt(port, 10),
-      });
-      await api.put("/settings", {
-        confirmation_enabled: confirmationEnabled ? "true" : "false",
       });
       toast("success", "Settings saved");
     } catch (err) {
@@ -380,27 +328,6 @@ function GeneralTab() {
               </p>
             </div>
           )}
-        </div>
-      </Card>
-
-      <Card>
-        <h3 className="text-sm font-semibold text-text-1 mb-4">
-          Chat Behavior
-        </h3>
-        <div className="flex items-center justify-between p-4 rounded-lg bg-surface-2">
-          <div>
-            <p className="text-sm font-medium text-text-1">
-              Build Confirmations
-            </p>
-            <p className="text-xs text-text-3">
-              Ask for confirmation before building services and dashboards
-            </p>
-          </div>
-          <Toggle
-            enabled={confirmationEnabled}
-            onChange={setConfirmationEnabled}
-            label="Build confirmations"
-          />
         </div>
       </Card>
 
@@ -661,367 +588,45 @@ function NotificationsTab() {
   );
 }
 
-function NetworkTab() {
+function DefaultEngineCard() {
   const { toast } = useToast();
-  const [info, setInfo] = useState<SystemInfo | null>(null);
-  const [tailscaleEnabled, setTailscaleEnabled] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [enablingLan, setEnablingLan] = useState(false);
-
-  useEffect(() => {
-    api
-      .get<SystemInfo>("/system/info")
-      .then((data) => {
-        setInfo(data);
-        setTailscaleEnabled(data.tailscale_enabled);
-      })
-      .catch(() => {});
-  }, []);
-
-  const isLocalhostOnly = info?.bind_address === "127.0.0.1" || info?.bind_address === "localhost";
-
-  const setNetworkAccess = async (enable: boolean) => {
-    setEnablingLan(true);
-    try {
-      await api.put("/settings/general", { bind_address: enable ? "0.0.0.0" : "127.0.0.1" });
-      toast("success", `Network access ${enable ? "enabled" : "disabled"} — restart OpenPaw to apply`);
-      const updated = await api.get<SystemInfo>("/system/info");
-      setInfo(updated);
-    } catch (err) {
-      toast("error", err instanceof Error ? err.message : "Failed to save setting");
-    } finally {
-      setEnablingLan(false);
-    }
-  };
-
-  const toggleTailscale = async (enabled: boolean) => {
-    setTailscaleEnabled(enabled);
-    setSaving(true);
-    try {
-      await api.put("/settings", {
-        tailscale_enabled: enabled ? "true" : "false",
-      });
-      if (enabled && isLocalhostOnly) {
-        await api.put("/settings/general", { bind_address: "0.0.0.0" });
-        const updated = await api.get<SystemInfo>("/system/info");
-        setInfo(updated);
-        toast("success", "Tailscale enabled — restart OpenPaw to apply network binding");
-      } else {
-        toast("success", `Tailscale ${enabled ? "enabled" : "disabled"}`);
-      }
-    } catch (err) {
-      setTailscaleEnabled(!enabled);
-      toast(
-        "error",
-        err instanceof Error ? err.message : "Failed to save setting",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const lanUrl = info?.lan_ip ? `http://${info.lan_ip}:${info.port}` : "";
-  const tailscaleUrl = info?.tailscale_ip
-    ? `http://${info.tailscale_ip}:${info.port}`
-    : "";
-
-  return (
-    <div className="space-y-6">
-      <RemoteAccessCard />
-
-      <div className="flex items-center justify-between p-4 rounded-lg bg-surface-2">
-        <div>
-          <p className="text-sm font-medium text-text-1">Network Access</p>
-          <p className="text-xs text-text-3">
-            {isLocalhostOnly
-              ? "Localhost only — enable to allow LAN and Tailscale connections"
-              : "Listening on all interfaces — devices on your network can connect"}
-          </p>
-          <p className="text-[11px] text-text-3 mt-1">Requires a restart to take effect</p>
-        </div>
-        <Toggle
-          enabled={!isLocalhostOnly}
-          onChange={(enabled) => setNetworkAccess(enabled)}
-          label="Network access"
-          disabled={enablingLan || !info}
-        />
-      </div>
-
-      <Card>
-        <div className="flex items-center gap-3 mb-4">
-          <div className="w-8 h-8 rounded-lg bg-accent-muted flex items-center justify-center">
-            <Smartphone className="w-4 h-4 text-accent-primary" />
-          </div>
-          <div>
-            <h3 className="text-sm font-semibold text-text-1">Local Network</h3>
-            <p className="text-xs text-text-3">
-              Access OpenPaw from other devices on your network
-            </p>
-          </div>
-        </div>
-
-        {info ? (
-          info.lan_ip ? (
-            <div className="flex flex-col sm:flex-row gap-6">
-              <div className="flex-1 space-y-3">
-                <div className="p-3 rounded-lg bg-surface-2">
-                  <p className="text-xs text-text-3 mb-1">LAN IP Address</p>
-                  <p className="text-sm font-mono font-medium text-text-0">
-                    {info.lan_ip}
-                  </p>
-                </div>
-                <div className="p-3 rounded-lg bg-surface-2">
-                  <p className="text-xs text-text-3 mb-1">URL</p>
-                  <div className="flex items-center gap-2">
-                    <p className="text-sm font-mono font-medium text-accent-primary">
-                      {lanUrl}
-                    </p>
-                    <button
-                      onClick={() => {
-                        navigator.clipboard.writeText(lanUrl);
-                        toast("success", "URL copied");
-                      }}
-                      className="text-text-3 hover:text-text-1 transition-colors cursor-pointer"
-                      title="Copy URL"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-                {!isLocalhostOnly ? (
-                  <p className="text-xs text-text-3">
-                    Scan the QR code with your phone or tablet to open OpenPaw.
-                  </p>
-                ) : (
-                  <div className="flex items-center gap-2 p-2 rounded-lg bg-amber-500/5 border border-amber-500/20">
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                    <p className="text-xs text-amber-300/70">
-                      Enable network access above to use this URL from other devices.
-                    </p>
-                  </div>
-                )}
-              </div>
-              {!isLocalhostOnly && (
-                <div className="flex-shrink-0 p-4 bg-white rounded-xl self-start">
-                  <QRCodeSVG value={lanUrl} size={140} />
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="flex items-center gap-3 p-4 rounded-lg bg-surface-2">
-              <Wifi className="w-5 h-5 text-text-3" />
-              <div>
-                <p className="text-sm font-medium text-text-1">
-                  No LAN detected
-                </p>
-                <p className="text-xs text-text-3">
-                  Could not find a local network interface. Check your network
-                  connection.
-                </p>
-              </div>
-            </div>
-          )
-        ) : (
-          <LoadingSpinner message="Detecting network..." />
-        )}
-      </Card>
-
-      {!IS_DESKTOP_APP && (
-      <Card>
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-accent-muted flex items-center justify-center">
-              <Globe className="w-4 h-4 text-accent-primary" />
-            </div>
-            <div>
-              <h3 className="text-sm font-semibold text-text-1">Tailscale</h3>
-              <p className="text-xs text-text-3">
-                Secure remote access via your Tailscale network
-              </p>
-            </div>
-          </div>
-          <Toggle
-            enabled={tailscaleEnabled}
-            onChange={toggleTailscale}
-            label="Tailscale remote access"
-            disabled={saving}
-          />
-        </div>
-
-        {tailscaleEnabled ? (
-          info?.tailscale_ip ? (
-            <div className="flex flex-col sm:flex-row gap-6">
-              <div className="flex-1 space-y-3">
-                <div className="p-3 rounded-lg bg-surface-2">
-                  <p className="text-xs text-text-3 mb-1">
-                    Tailscale IP Address
-                  </p>
-                  <p className="text-sm font-mono font-medium text-text-0">
-                    {info.tailscale_ip}
-                  </p>
-                </div>
-                <div className="p-3 rounded-lg bg-surface-2">
-                  <p className="text-xs text-text-3 mb-1">URL</p>
-                  <div className="flex items-center gap-2">
-                    <p className="text-sm font-mono font-medium text-accent-primary">
-                      {tailscaleUrl}
-                    </p>
-                    <button
-                      onClick={() => {
-                        navigator.clipboard.writeText(tailscaleUrl);
-                        toast("success", "URL copied");
-                      }}
-                      className="text-text-3 hover:text-text-1 transition-colors cursor-pointer"
-                      title="Copy URL"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-                {!isLocalhostOnly ? (
-                  <div className="flex items-center gap-2 p-3 rounded-lg bg-green-500/5 border border-green-500/20">
-                    <CheckCircle className="w-4 h-4 text-green-400 flex-shrink-0" />
-                    <p className="text-xs text-green-400">Tailscale connected</p>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2 p-3 rounded-lg bg-amber-500/5 border border-amber-500/20">
-                    <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
-                    <p className="text-xs text-amber-300/70">
-                      Enable network access and restart to use Tailscale.
-                    </p>
-                  </div>
-                )}
-              </div>
-              {!isLocalhostOnly && (
-                <div className="flex-shrink-0 p-4 bg-white rounded-xl self-start">
-                  <QRCodeSVG value={tailscaleUrl} size={140} />
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="flex items-center gap-3 p-4 rounded-lg bg-amber-500/5 border border-amber-500/20">
-              <AlertTriangle className="w-5 h-5 text-amber-400 flex-shrink-0" />
-              <div>
-                <p className="text-sm font-medium text-amber-400">
-                  Tailscale not detected
-                </p>
-                <p className="text-xs text-amber-300/70">
-                  Tailscale is enabled but no Tailscale interface was found.
-                  Make sure Tailscale is installed and connected.
-                </p>
-              </div>
-            </div>
-          )
-        ) : (
-          <p className="text-xs text-text-3">
-            Enable Tailscale to access OpenPaw securely from anywhere. Requires
-            Tailscale to be installed and running on this machine.
-          </p>
-        )}
-      </Card>
-      )}
-    </div>
-  );
-}
-
-interface ProviderStatus {
-  configured?: boolean;
-  source?: string;
-  available?: boolean;
-  version?: string;
-  path?: string;
-  logged_in?: boolean;
-}
-
-interface LLMProviderInfo {
-  active: string;
-  providers: Record<string, ProviderStatus>;
-}
-
-const PROVIDER_OPTIONS = [
-  {
-    id: "openrouter",
-    name: "OpenRouter",
-    description: "Pay-per-token API. Access to hundreds of models.",
-    icon: Cloud,
-  },
-  {
-    id: "claude-code",
-    name: "Claude Code",
-    description:
-      "Uses your local Claude Code CLI and Claude subscription — no per-token cost.",
-    icon: Terminal,
-  },
-  {
-    id: "codex",
-    name: "Codex",
-    description:
-      "Uses your local Codex CLI and ChatGPT subscription — no per-token cost.",
-    icon: Terminal,
-  },
-];
-
-function LLMProviderCard({
-  info,
-  onChanged,
-}: {
-  info: LLMProviderInfo | null;
-  onChanged: (info: LLMProviderInfo) => void;
-}) {
-  const { toast } = useToast();
+  const [info, setInfo] = useState<EngineInfo | null>(null);
   const [switching, setSwitching] = useState<string | null>(null);
 
-  const selectProvider = async (id: string) => {
+  useEffect(() => {
+    fetchEngineInfo().then(setInfo).catch(() => {});
+  }, []);
+
+  const select = async (id: string) => {
     if (!info || id === info.active) return;
     setSwitching(id);
     try {
-      const updated = await api.put<LLMProviderInfo>("/settings/llm-provider", {
-        provider: id,
-      });
-      onChanged(updated);
-      toast("success", `LLM provider switched to ${id}`);
+      await api.put("/settings/llm-provider", { provider: id });
+      setInfo(await fetchEngineInfo());
+      toast("success", `Default engine is now ${engineLabel(id)}`);
     } catch (err) {
-      toast(
-        "error",
-        err instanceof Error ? err.message : "Failed to switch provider",
-      );
+      toast("error", err instanceof Error ? err.message : "Failed to switch engine");
     } finally {
       setSwitching(null);
     }
   };
 
-  const statusFor = (id: string): { ready: boolean; label: string } => {
-    const s = info?.providers?.[id];
-    if (!s) return { ready: false, label: "Unknown" };
-    if (id === "openrouter") {
-      return s.configured
-        ? { ready: true, label: `Key configured (${s.source})` }
-        : { ready: false, label: "No API key" };
-    }
-    if (!s.available) return { ready: false, label: "CLI not installed" };
-    if (s.logged_in === false) return { ready: false, label: "Not logged in" };
-    return { ready: true, label: s.version || "Installed" };
-  };
-
   return (
     <Card>
-      <h3 className="text-sm font-semibold text-text-1 mb-1">LLM Provider</h3>
+      <h3 className="text-sm font-semibold text-text-1 mb-1">Default engine</h3>
       <p className="text-xs text-text-3 mb-4">
-        Where chat and agent inference runs. Switch to a CLI provider to use
-        your existing subscription instead of paying per token. Image
-        generation always uses OpenRouter.
+        The local CLI that agents run on unless they pin their own. Uses your
+        existing subscription; nothing is billed per token here.
       </p>
       <div className="grid gap-3 sm:grid-cols-3">
-        {PROVIDER_OPTIONS.map((opt) => {
-          const status = statusFor(opt.id);
-          const isActive = info?.active === opt.id;
-          const Icon = opt.icon;
-          const disabled =
-            (!status.ready && opt.id !== "openrouter") || switching !== null;
+        {ENGINES.map((id) => {
+          const ready = engineReady(info?.providers?.[id]);
+          const isActive = info?.active === id;
+          const disabled = !ready || switching !== null;
           return (
             <button
-              key={opt.id}
-              onClick={() => selectProvider(opt.id)}
+              key={id}
+              onClick={() => select(id)}
               disabled={disabled || isActive}
               aria-pressed={isActive}
               className={`text-left p-3 rounded-lg border transition-colors ${
@@ -1033,27 +638,18 @@ function LLMProviderCard({
               }`}
             >
               <div className="flex items-center gap-2 mb-1.5">
-                <Icon
-                  className={`w-4 h-4 ${isActive ? "text-accent-text" : "text-text-2"}`}
-                />
-                <span
-                  className={`text-sm font-medium ${isActive ? "text-accent-text" : "text-text-1"}`}
-                >
-                  {opt.name}
+                <Terminal className={`w-4 h-4 ${isActive ? "text-accent-text" : "text-text-2"}`} />
+                <span className={`text-sm font-medium ${isActive ? "text-accent-text" : "text-text-1"}`}>
+                  {engineLabel(id)}
                 </span>
-                {switching === opt.id && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-text-3" />
-                )}
+                {switching === id && <Loader2 className="w-3.5 h-3.5 animate-spin text-text-3" />}
               </div>
-              <p className="text-[11px] text-text-3 mb-2">{opt.description}</p>
               <span
                 className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium ${
-                  status.ready
-                    ? "bg-green-500/10 text-green-400"
-                    : "bg-amber-500/10 text-amber-400"
+                  ready ? "bg-green-500/10 text-green-400" : "bg-amber-500/10 text-amber-400"
                 }`}
               >
-                {status.label}
+                {ready ? "CLI ready" : "Not installed or not logged in"}
               </span>
             </button>
           );
@@ -1063,95 +659,7 @@ function LLMProviderCard({
   );
 }
 
-function OpenClawCard() {
-  const { toast } = useToast();
-  const [status, setStatus] = useState<{
-    available: boolean;
-    version: string;
-    imported: number;
-  } | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const refresh = useCallback(() => {
-    api
-      .get<{ available: boolean; version: string; imported: number }>(
-        "/settings/openclaw",
-      )
-      .then(setStatus)
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
-
-  const sync = async () => {
-    setBusy(true);
-    try {
-      const res = await api.post<{ imported: number }>(
-        "/settings/openclaw/sync",
-      );
-      toast("success", `Imported ${res.imported} OpenClaw agents`);
-      refresh();
-    } catch (err) {
-      toast(
-        "error",
-        err instanceof Error ? err.message : "OpenClaw sync failed",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const remove = async () => {
-    setBusy(true);
-    try {
-      const res = await api.delete<{ removed: number }>("/settings/openclaw");
-      toast("success", `Removed ${res.removed} OpenClaw agents`);
-      refresh();
-    } catch (err) {
-      toast(
-        "error",
-        err instanceof Error ? err.message : "Failed to remove agents",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (!status?.available) return null;
-
-  return (
-    <Card>
-      <h3 className="text-sm font-semibold text-text-1 mb-1">
-        OpenClaw Agents
-      </h3>
-      <p className="text-xs text-text-3 mb-4">
-        OpenClaw detected ({status.version}). Import its agents to chat with
-        them here — same brains, memory, and sessions you talk to on Telegram.
-        Replies are generated by OpenClaw, not OpenPaw.
-      </p>
-      <div className="flex items-center gap-3 flex-wrap">
-        <Button onClick={sync} loading={busy} icon={<Bot className="w-4 h-4" />}>
-          {status.imported > 0 ? "Re-sync Agents" : "Import Agents"}
-        </Button>
-        {status.imported > 0 && (
-          <>
-            <span className="text-xs text-text-2">
-              {status.imported} agent{status.imported === 1 ? "" : "s"} imported
-              — @mention them in chat
-            </span>
-            <Button variant="ghost" onClick={remove} disabled={busy}>
-              Remove All
-            </Button>
-          </>
-        )}
-      </div>
-    </Card>
-  );
-}
-
-function ModelsTab() {
+function EnginesTab() {
   const { toast } = useToast();
   const [maxTurns, setMaxTurns] = useState(300);
   const [agentTimeoutMin, setAgentTimeoutMin] = useState(60);
@@ -1160,23 +668,9 @@ function ModelsTab() {
   const [contextLimitOverride, setContextLimitOverride] = useState(0);
   const [saving, setSaving] = useState(false);
 
-  const [apiKeyConfigured, setApiKeyConfigured] = useState(false);
-  const [apiKeySource, setApiKeySource] = useState("none");
-  const [newApiKey, setNewApiKey] = useState("");
-  const [savingKey, setSavingKey] = useState(false);
-  const [providerInfo, setProviderInfo] = useState<LLMProviderInfo | null>(
-    null,
-  );
-
   useEffect(() => {
     api
-      .get<LLMProviderInfo>("/settings/llm-provider")
-      .then(setProviderInfo)
-      .catch(() => {});
-    api
       .get<{
-        gateway_model: string;
-        builder_model: string;
         max_turns: number;
         agent_timeout_min: number;
         auto_compact_enabled: boolean;
@@ -1194,13 +688,6 @@ function ModelsTab() {
           setContextLimitOverride(data.context_limit_override);
       })
       .catch(() => {});
-    api
-      .get<{ configured: boolean; source: string }>("/settings/api-key")
-      .then((data) => {
-        setApiKeyConfigured(data.configured);
-        setApiKeySource(data.source);
-      })
-      .catch(() => {});
   }, []);
 
   const save = async () => {
@@ -1216,7 +703,7 @@ function ModelsTab() {
         auto_compact_threshold: autoCompactThreshold,
         context_limit_override: contextLimitOverride,
       });
-      toast("success", "Model settings saved");
+      toast("success", "Limits saved");
     } catch (err) {
       toast(
         "error",
@@ -1227,92 +714,11 @@ function ModelsTab() {
     }
   };
 
-  const saveApiKey = async () => {
-    if (!newApiKey.trim()) return;
-    setSavingKey(true);
-    try {
-      await api.put("/settings/api-key", { api_key: newApiKey.trim() });
-      setApiKeyConfigured(true);
-      setApiKeySource("database");
-      setNewApiKey("");
-      toast("success", "API key validated and saved");
-    } catch (err) {
-      toast(
-        "error",
-        err instanceof Error ? err.message : "Failed to save API key",
-      );
-    } finally {
-      setSavingKey(false);
-    }
-  };
-
-  const onCLIProvider =
-    providerInfo !== null && providerInfo.active !== "openrouter";
-
   return (
     <div className="space-y-6">
-      <LLMProviderCard info={providerInfo} onChanged={setProviderInfo} />
+      <DefaultEngineCard />
 
-      <OpenClawCard />
-
-      <Card>
-        <h3 className="text-sm font-semibold text-text-1 mb-1">
-          OpenRouter API Key
-        </h3>
-        <p className="text-xs text-text-3 mb-4">
-          {onCLIProvider
-            ? "Optional — only used for image generation while a CLI provider is active."
-            : "Required for all AI features. Set via OPENROUTER_API_KEY env var or enter below."}
-        </p>
-        <div
-          className={`flex items-center gap-3 p-3 rounded-lg border mb-4 ${
-            apiKeyConfigured
-              ? "bg-green-500/5 border-green-500/20"
-              : "bg-amber-500/5 border-amber-500/20"
-          }`}
-        >
-          <CheckCircle
-            className={`w-4 h-4 flex-shrink-0 ${apiKeyConfigured ? "text-green-400" : "text-amber-400"}`}
-          />
-          <p
-            className={`text-sm font-medium ${apiKeyConfigured ? "text-green-400" : "text-amber-400"}`}
-          >
-            {apiKeyConfigured
-              ? `Configured (source: ${apiKeySource})`
-              : "Not configured"}
-          </p>
-        </div>
-        {apiKeySource !== "env" && (
-          <div className="max-w-sm space-y-3">
-            <Input
-              label="API Key"
-              type="password"
-              value={newApiKey}
-              onChange={(e) => setNewApiKey(e.target.value)}
-              placeholder="sk-or-..."
-            />
-            <Button
-              onClick={saveApiKey}
-              loading={savingKey}
-              disabled={!newApiKey.trim()}
-              icon={<Save className="w-4 h-4" />}
-            >
-              Validate & Save
-            </Button>
-          </div>
-        )}
-        {apiKeySource === "env" && (
-          <p className="text-xs text-text-3">
-            Key is set via environment variable and cannot be changed from the
-            UI.
-          </p>
-        )}
-      </Card>
-
-      {/* Replaces the two single pickers: those only ever edited the
-          active engine, so a model chosen for one engine was lost on switch. */}
       <EngineModels />
-
 
       <Card>
         <h3 className="text-sm font-semibold text-text-1 mb-1">
@@ -1362,8 +768,7 @@ function ModelsTab() {
         </h3>
         <p className="text-xs text-text-3 mb-4">
           Automatically compact chat threads when context usage exceeds the
-          threshold. Prevents API errors from exceeding the model's context
-          limit.
+          threshold, so long threads don't run out of context.
         </p>
         <div className="space-y-4">
           <div className="flex items-center justify-between max-w-xs">
@@ -1399,8 +804,8 @@ function ModelsTab() {
           Context Window Limit
         </h3>
         <p className="text-xs text-text-3 mb-4">
-          Override the context window size used for usage calculations and
-          auto-compact. Set to 0 to use the model's default limit.
+          Override the context window size used for auto-compact. Set to 0 to
+          use the engine's default.
         </p>
         <div className="max-w-xs">
           <Select
@@ -1441,7 +846,7 @@ function ModelsTab() {
               </div>
             )}
           <p className="text-[11px] text-text-3 mt-1.5">
-            0 = use the builder model's default context window
+            0 = use the engine's default context window
           </p>
         </div>
       </Card>
@@ -1451,17 +856,12 @@ function ModelsTab() {
         loading={saving}
         icon={<Save className="w-4 h-4" />}
       >
-        Save Model Settings
+        Save Limits
       </Button>
 
-      {/* Media keys live here rather than on their own nav item: they are the
-          same kind of setting as the language-model keys above, and a top-level
-          entry for one card of API keys crowded the sidebar. */}
-      <StudioProviders />
     </div>
   );
 }
-
 
 function DesignSystemSection({
   title,
@@ -1506,14 +906,14 @@ function DesignSystemModal({
   const sampleData = [
     {
       id: "1",
-      name: "Gateway API",
+      name: "Morning Brief",
       status: "ready" as const,
       version: "1.2.0",
       date: "2026-02-15",
     },
     {
       id: "2",
-      name: "Slack Notifier",
+      name: "Inbox Triage",
       status: "building" as const,
       version: "0.9.1",
       date: "2026-02-14",
@@ -1848,7 +1248,6 @@ function DesignTab() {
   const [localBg, setLocalBg] = useState(bgImage);
   const [localMascot, setLocalMascot] = useState(showMascot);
   const [saving, setSaving] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const [designSystemOpen, setDesignSystemOpen] = useState(false);
 
   useEffect(() => {
@@ -1918,42 +1317,6 @@ function DesignTab() {
     } finally {
       setSaving(false);
     }
-  };
-
-  const handleBgUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-      toast("error", "Please upload a PNG, JPEG, or WebP image");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      toast("error", "Image must be under 5MB");
-      return;
-    }
-    setUploading(true);
-    try {
-      const formData = new FormData();
-      formData.append("background", file);
-      const csrfHeaders: Record<string, string> = {};
-      const csrf = (await import("../lib/api")).getCSRFToken();
-      if (csrf) csrfHeaders["X-CSRF-Token"] = csrf;
-      const res = await fetch("/api/v1/settings/design/background", {
-        method: "POST",
-        headers: csrfHeaders,
-        body: formData,
-        credentials: "same-origin",
-      });
-      if (!res.ok) throw new Error("Upload failed");
-      const data = await res.json();
-      setLocalBg(data.url);
-      toast("success", "Background uploaded");
-    } catch {
-      toast("error", "Failed to upload background");
-    } finally {
-      setUploading(false);
-    }
-    e.target.value = "";
   };
 
   const NEON_PRESETS = [
@@ -2093,8 +1456,7 @@ function DesignTab() {
           Background Image
         </h3>
         <p className="text-xs text-text-3 mb-4">
-          Set a background image for the entire UI. Choose none, a preset, or
-          upload your own.
+          Set a background image for the entire UI, or none.
         </p>
 
         <div className="space-y-4">
@@ -2151,52 +1513,7 @@ function DesignTab() {
             </div>
           </div>
 
-          <BackgroundGenerator
-            presets={BG_PRESETS}
-            selected={localBg}
-            onSelect={setLocalBg}
-          />
 
-          <div>
-            <label className="block text-xs font-medium text-text-2 mb-2">
-              Upload Custom
-            </label>
-            <label
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl border-2 border-dashed border-border-1 text-sm text-text-2 cursor-pointer transition-colors hover:border-accent-primary hover:text-accent-text ${uploading ? "opacity-50 pointer-events-none" : ""}`}
-            >
-              {uploading ? (
-                <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
-              ) : (
-                <Upload className="w-4 h-4" />
-              )}
-              {uploading ? "Uploading..." : "Choose image"}
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={handleBgUpload}
-                className="hidden"
-              />
-            </label>
-            <p className="text-[11px] text-text-3 mt-1.5">
-              PNG, JPEG, or WebP. Max 5MB.
-            </p>
-            {localBg &&
-              !BG_PRESETS.some((p) => p.url === localBg) &&
-              localBg.startsWith("/api/") &&
-              // Generated backgrounds also live under /api/, but they have
-              // their own section above — don't claim them as an upload.
-              !localBg.startsWith("/api/v1/backgrounds/") && (
-                <div className="mt-2 flex items-center gap-2">
-                  <div
-                    className="w-20 h-14 rounded-lg border border-border-1 bg-cover bg-center"
-                    style={{ backgroundImage: `url(${localBg})` }}
-                  />
-                  <span className="text-xs text-text-3">
-                    Custom image selected
-                  </span>
-                </div>
-              )}
-          </div>
         </div>
       </Card>
 
@@ -2321,769 +1638,6 @@ function DesignTab() {
   );
 }
 
-function SecurityTab() {
-  const { toast } = useToast();
-  const [sessionTimeout, setSessionTimeout] = useState("24");
-  const [ipAllowlist, setIpAllowlist] = useState(false);
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    api
-      .get<{ session_timeout_hours: number; ip_allowlist_enabled: boolean }>(
-        "/settings/security",
-      )
-      .then((data) => {
-        setSessionTimeout(String(data.session_timeout_hours || 24));
-        setIpAllowlist(data.ip_allowlist_enabled || false);
-      })
-      .catch(() => {});
-  }, []);
-
-  const save = async () => {
-    setSaving(true);
-    try {
-      await api.put("/settings/security", {
-        session_timeout_hours: parseInt(sessionTimeout, 10),
-        ip_allowlist_enabled: ipAllowlist,
-      });
-      toast("success", "Security settings saved");
-    } catch (err) {
-      toast(
-        "error",
-        err instanceof Error ? err.message : "Failed to save settings",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Card>
-      <h3 className="text-sm font-semibold text-text-1 mb-4">Security</h3>
-      <div className="space-y-4 max-w-sm">
-        <Input
-          label="Session Timeout (hours)"
-          type="number"
-          value={sessionTimeout}
-          onChange={(e) => setSessionTimeout(e.target.value)}
-        />
-        <div className="flex items-center justify-between p-4 rounded-lg bg-surface-2">
-          <div>
-            <p className="text-sm font-medium text-text-1">IP Allowlist</p>
-            <p className="text-xs text-text-3">
-              Restrict access to specific IPs
-            </p>
-          </div>
-          <Toggle
-            enabled={ipAllowlist}
-            onChange={setIpAllowlist}
-            label="IP allowlist"
-          />
-        </div>
-        <Button
-          onClick={save}
-          loading={saving}
-          icon={<Save className="w-4 h-4" />}
-        >
-          Save Changes
-        </Button>
-      </div>
-    </Card>
-  );
-}
-
-function SystemTab() {
-  const { toast } = useToast();
-  const [info, setInfo] = useState<SystemInfo | null>(null);
-
-  // Update state
-  const [updateCheck, setUpdateCheck] = useState<UpdateCheckResponse | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [updating, setUpdating] = useState(false);
-  const [updateStep, setUpdateStep] = useState("");
-  const [updateMessage, setUpdateMessage] = useState("");
-  const [updatePercent, setUpdatePercent] = useState(0);
-  const [restarting, setRestarting] = useState(false);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  useEffect(() => {
-    api
-      .get<SystemInfo>("/system/info")
-      .then(setInfo)
-      .catch(() => {});
-  }, []);
-
-  // Clean up health poll on unmount
-  useEffect(() => {
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
-    };
-  }, []);
-
-  const handleWsMessage = useCallback((msg: WSMessage) => {
-    if (msg.type !== "update_progress") return;
-    const p = msg.payload as { step?: string; status?: string; message?: string; percent?: number };
-    if (p.step) setUpdateStep(p.step);
-    if (p.message) setUpdateMessage(p.message);
-    if (typeof p.percent === "number") setUpdatePercent(p.percent);
-
-    if (p.status === "error") {
-      setUpdating(false);
-      toast("error", p.message || "Update failed");
-    }
-    if (p.step === "restart" && p.status === "running") {
-      setRestarting(true);
-      setUpdating(false);
-      // Poll for server to come back
-      let attempts = 0;
-      pollRef.current = setInterval(async () => {
-        attempts++;
-        if (attempts > 30) {
-          if (pollRef.current) clearInterval(pollRef.current);
-          pollRef.current = null;
-          setRestarting(false);
-          toast("error", "Server did not restart in time");
-          return;
-        }
-        try {
-          const resp = await fetch("/api/v1/system/health");
-          if (resp.ok) {
-            if (pollRef.current) clearInterval(pollRef.current);
-            pollRef.current = null;
-            // Verify version changed
-            try {
-              const newInfo = await api.get<SystemInfo>("/system/info");
-              setInfo(newInfo);
-              setUpdateCheck(null);
-              toast("success", `Updated to v${newInfo.version}`);
-            } catch {
-              toast("success", "Server restarted successfully");
-            }
-            setRestarting(false);
-            setUpdateStep("");
-            setUpdateMessage("");
-            setUpdatePercent(0);
-          }
-        } catch {
-          // Server still down, keep polling
-        }
-      }, 2000);
-    }
-  }, [toast]);
-
-  useWebSocket({ onMessage: handleWsMessage, enabled: updating || restarting });
-
-  const checkForUpdates = async () => {
-    setChecking(true);
-    try {
-      const data = await api.get<UpdateCheckResponse>("/system/update/check");
-      setUpdateCheck(data);
-      if (!data.update_available) {
-        toast("success", `You're on the latest version (v${data.current_version})`);
-      }
-    } catch (err) {
-      toast("error", err instanceof Error ? err.message : "Failed to check for updates");
-    } finally {
-      setChecking(false);
-    }
-  };
-
-  const applyUpdate = async () => {
-    setUpdating(true);
-    setUpdateStep("");
-    setUpdateMessage("");
-    setUpdatePercent(0);
-    try {
-      await api.post("/system/update/apply", {});
-    } catch (err) {
-      setUpdating(false);
-      toast("error", err instanceof Error ? err.message : "Failed to start update");
-    }
-  };
-
-  return (
-    <div className="space-y-4">
-      <Card>
-        <h3 className="text-sm font-semibold text-text-1 mb-4">
-          System Information
-        </h3>
-        {info ? (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {[
-                { label: "Version", value: info.version, icon: Info },
-                { label: "Go Version", value: info.go_version, icon: Server },
-                {
-                  label: "Platform",
-                  value: `${info.os}/${info.arch}`,
-                  icon: HardDrive,
-                },
-                { label: "Uptime", value: info.uptime, icon: Server },
-                { label: "Database Size", value: info.db_size, icon: Database },
-                {
-                  label: "Services",
-                  value: String(info.tool_count),
-                  icon: Settings2,
-                },
-              ].map((item) => (
-                <div
-                  key={item.label}
-                  className="flex items-center gap-3 p-3 rounded-lg bg-surface-2"
-                >
-                  <item.icon className="w-4 h-4 text-text-3" />
-                  <div>
-                    <p className="text-xs text-text-3">{item.label}</p>
-                    <p className="text-sm font-medium text-text-1">
-                      {item.value}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <LoadingSpinner message="Loading system info..." />
-        )}
-      </Card>
-
-      <Card>
-        <h3 className="text-sm font-semibold text-text-1 mb-4">
-          Software Update
-        </h3>
-
-        {restarting ? (
-          <div className="flex items-center gap-3 p-4 rounded-lg bg-surface-2">
-            <Loader2 className="w-5 h-5 text-accent animate-spin" />
-            <div>
-              <p className="text-sm font-medium text-text-1">Restarting server...</p>
-              <p className="text-xs text-text-3">The page will reconnect automatically.</p>
-            </div>
-          </div>
-        ) : updating ? (
-          <div className="space-y-3">
-            <div className="flex items-center gap-3">
-              <Loader2 className="w-4 h-4 text-accent animate-spin" />
-              <p className="text-sm text-text-1">{updateMessage || "Starting update..."}</p>
-            </div>
-            <div className="w-full bg-surface-2 rounded-full h-2 overflow-hidden">
-              <div
-                className="h-full bg-accent rounded-full transition-all duration-300"
-                style={{ width: `${updatePercent}%` }}
-              />
-            </div>
-            <p className="text-xs text-text-3">
-              Step: {updateStep || "initializing"} &middot; {updatePercent}%
-            </p>
-          </div>
-        ) : updateCheck?.update_available ? (
-          <div className="space-y-3">
-            <div className="flex items-center gap-2 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
-              <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
-              <p className="text-sm text-text-1">
-                Update available: <span className="font-mono">v{updateCheck.current_version}</span>
-                {" -> "}
-                <span className="font-mono font-semibold">v{updateCheck.latest_version}</span>
-              </p>
-            </div>
-            {updateCheck.can_self_update ? (
-              <Button onClick={applyUpdate}>
-                <Download className="w-4 h-4" />
-                Update Now
-              </Button>
-            ) : (
-              <div className="p-3 rounded-lg bg-surface-2">
-                <p className="text-sm text-text-1 mb-1">
-                  Update using your package manager:
-                </p>
-                <code className="text-xs font-mono text-accent">
-                  {updateCheck.install_method === "npm"
-                    ? "npm update -g openpaw"
-                    : "brew upgrade openpaw"}
-                </code>
-              </div>
-            )}
-          </div>
-        ) : updateCheck && !updateCheck.update_available ? (
-          <div className="flex items-center gap-2 p-3 rounded-lg bg-surface-2">
-            <CheckCircle className="w-4 h-4 text-green-500" />
-            <p className="text-sm text-text-1">
-              You're on the latest version <span className="font-mono">(v{updateCheck.current_version})</span>
-            </p>
-          </div>
-        ) : (
-          <Button onClick={checkForUpdates} disabled={checking} variant="secondary">
-            {checking ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <RotateCcw className="w-4 h-4" />
-            )}
-            {checking ? "Checking..." : "Check for Updates"}
-          </Button>
-        )}
-      </Card>
-    </div>
-  );
-}
-
-interface BackupConfig {
-  enabled: boolean;
-  repo_url: string;
-  auth_method: string;
-  interval: string;
-  token_configured: boolean;
-  running: boolean;
-  last_status: string;
-  last_at: string;
-  last_error: string;
-  last_sha: string;
-}
-
-interface BackupExecution {
-  id: string;
-  status: string;
-  files_count: number;
-  commit_sha: string;
-  error: string;
-  started_at: string;
-  finished_at: string | null;
-}
-
-interface GitDetect {
-  name: string;
-  version: string;
-}
-
-function BackupTab() {
-  const { toast } = useToast();
-  const [config, setConfig] = useState<BackupConfig | null>(null);
-  const [gitInfo, setGitInfo] = useState<GitDetect | null>(null);
-  const [history, setHistory] = useState<BackupExecution[]>([]);
-
-  const [enabled, setEnabled] = useState(false);
-  const [repoUrl, setRepoUrl] = useState("");
-  const [authMethod, setAuthMethod] = useState("token");
-  const [authToken, setAuthToken] = useState("");
-  const [interval, setInterval_] = useState("manual");
-
-  const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [backing, setBacking] = useState(false);
-
-  const loadConfig = () => {
-    api
-      .get<BackupConfig>("/settings/backup")
-      .then((data) => {
-        setConfig(data);
-        setEnabled(data.enabled);
-        setRepoUrl(data.repo_url);
-        setAuthMethod(data.auth_method);
-        setInterval_(data.interval);
-        setBacking(data.running);
-      })
-      .catch(() => {});
-  };
-
-  useEffect(() => {
-    loadConfig();
-    api
-      .get<GitDetect>("/settings/backup/detect-git")
-      .then(setGitInfo)
-      .catch(() => {});
-    api
-      .get<{ items: BackupExecution[]; total: number }>("/settings/backup/history?limit=10")
-      .then((data) => setHistory(data.items))
-      .catch(() => {});
-  }, []);
-
-  const saveConfig = async () => {
-    setSaving(true);
-    try {
-      const payload: Record<string, string> = {
-        backup_enabled: enabled ? "true" : "false",
-        backup_repo_url: repoUrl,
-        backup_auth_method: authMethod,
-        backup_interval: interval,
-      };
-      if (authToken) {
-        payload.backup_auth_token = authToken;
-      }
-      const data = await api.put<BackupConfig>("/settings/backup", payload);
-      setConfig(data);
-      setAuthToken("");
-      toast("success", "Backup settings saved");
-    } catch (err) {
-      toast("error", err instanceof Error ? err.message : "Failed to save settings");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const testConn = async () => {
-    setTesting(true);
-    try {
-      const result = await api.post<{ success: boolean; error?: string }>("/settings/backup/test", {
-        repo_url: repoUrl,
-        auth_token: authToken || undefined,
-        auth_method: authMethod,
-      });
-      if (result.success) {
-        toast("success", "Connection successful");
-      } else {
-        toast("error", result.error || "Connection failed");
-      }
-    } catch (err) {
-      toast("error", err instanceof Error ? err.message : "Connection test failed");
-    } finally {
-      setTesting(false);
-    }
-  };
-
-  const runBackup = async () => {
-    setBacking(true);
-    try {
-      await api.post("/settings/backup/run", {});
-      toast("success", "Backup started");
-      // Poll for completion
-      const poll = setInterval(async () => {
-        try {
-          const data = await api.get<BackupConfig>("/settings/backup");
-          setConfig(data);
-          if (!data.running) {
-            clearInterval(poll);
-            setBacking(false);
-            const hist = await api.get<{ items: BackupExecution[]; total: number }>("/settings/backup/history?limit=10");
-            setHistory(hist.items);
-            if (data.last_status === "success") {
-              toast("success", "Backup completed successfully");
-            } else if (data.last_status === "failed") {
-              toast("error", data.last_error || "Backup failed");
-            }
-          }
-        } catch {
-          clearInterval(poll);
-          setBacking(false);
-        }
-      }, 2000);
-    } catch (err) {
-      setBacking(false);
-      if (err instanceof Error && err.message.includes("already running")) {
-        toast("error", "A backup is already running");
-      } else {
-        toast("error", err instanceof Error ? err.message : "Failed to start backup");
-      }
-    }
-  };
-
-  const formatRelativeTime = (dateStr: string) => {
-    if (!dateStr) return "Never";
-    const date = new Date(dateStr);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffMin = Math.floor(diffMs / 60000);
-    if (diffMin < 1) return "Just now";
-    if (diffMin < 60) return `${diffMin}m ago`;
-    const diffHrs = Math.floor(diffMin / 60);
-    if (diffHrs < 24) return `${diffHrs}h ago`;
-    const diffDays = Math.floor(diffHrs / 24);
-    return `${diffDays}d ago`;
-  };
-
-  const formatDuration = (start: string, end: string | null) => {
-    if (!end) return "...";
-    const ms = new Date(end).getTime() - new Date(start).getTime();
-    if (ms < 1000) return `${ms}ms`;
-    return `${(ms / 1000).toFixed(1)}s`;
-  };
-
-  return (
-    <div className="space-y-6">
-      <Card>
-        <div className="flex items-center gap-3 mb-4">
-          <div className="w-8 h-8 rounded-lg bg-accent-muted flex items-center justify-center">
-            <GitBranch className="w-4 h-4 text-accent-primary" />
-          </div>
-          <div>
-            <h3 className="text-sm font-semibold text-text-1">Configuration</h3>
-            <p className="text-xs text-text-3">
-              Back up your OpenPaw data to a GitHub repository
-            </p>
-          </div>
-        </div>
-
-        {gitInfo && (
-          <div className={`flex items-center gap-2 p-2.5 rounded-lg mb-4 ${
-            gitInfo.name !== "none"
-              ? "bg-green-500/5 border border-green-500/20"
-              : "bg-amber-500/5 border border-amber-500/20"
-          }`}>
-            {gitInfo.name !== "none" ? (
-              <CheckCircle className="w-3.5 h-3.5 text-green-400 flex-shrink-0" />
-            ) : (
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-            )}
-            <p className={`text-xs font-medium ${
-              gitInfo.name !== "none" ? "text-green-400" : "text-amber-400"
-            }`}>
-              {gitInfo.name === "gh"
-                ? `GitHub CLI detected (${gitInfo.version})`
-                : gitInfo.name === "git"
-                  ? `Git detected (${gitInfo.version})`
-                  : "No git tool found — install git or GitHub CLI"}
-            </p>
-          </div>
-        )}
-
-        <div className="space-y-4 max-w-md">
-          <div className="flex items-center justify-between p-4 rounded-lg bg-surface-2">
-            <div>
-              <p className="text-sm font-medium text-text-1">Enable Automatic Backups</p>
-              <p className="text-xs text-text-3">Run backups on a schedule</p>
-            </div>
-            <Toggle enabled={enabled} onChange={setEnabled} label="Enable backups" />
-          </div>
-
-          <Input
-            label="Repository URL"
-            value={repoUrl}
-            onChange={(e) => setRepoUrl(e.target.value)}
-            placeholder="https://github.com/user/my-backup.git"
-          />
-
-          <Select
-            label="Authentication Method"
-            value={authMethod}
-            onChange={(e) => setAuthMethod(e.target.value)}
-            options={[
-              { value: "token", label: "Personal Access Token" },
-              { value: "gh_cli", label: "GitHub CLI (gh)" },
-            ]}
-          />
-
-          {authMethod === "token" && (
-            <Input
-              label="Personal Access Token"
-              type="password"
-              value={authToken}
-              onChange={(e) => setAuthToken(e.target.value)}
-              placeholder={config?.token_configured ? "Configured (enter new to change)" : "ghp_..."}
-            />
-          )}
-
-          <Select
-            label="Backup Interval"
-            value={interval}
-            onChange={(e) => setInterval_(e.target.value)}
-            options={[
-              { value: "manual", label: "Manual Only" },
-              { value: "daily", label: "Daily" },
-              { value: "weekly", label: "Weekly" },
-            ]}
-          />
-
-          <div className="flex flex-wrap gap-2 pt-2">
-            <Button onClick={saveConfig} loading={saving} icon={<Save className="w-4 h-4" />}>
-              Save Settings
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={testConn}
-              loading={testing}
-              disabled={!repoUrl}
-              icon={<ExternalLink className="w-4 h-4" />}
-            >
-              Test Connection
-            </Button>
-          </div>
-        </div>
-      </Card>
-
-      <Card>
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h3 className="text-sm font-semibold text-text-1">Status</h3>
-            <p className="text-xs text-text-3">Current backup status and quick actions</p>
-          </div>
-          <Button
-            onClick={runBackup}
-            loading={backing}
-            disabled={!config?.repo_url}
-            icon={backing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-          >
-            Backup Now
-          </Button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="p-3 rounded-lg bg-surface-2">
-            <p className="text-xs text-text-3 mb-1">Last Backup</p>
-            <p className="text-sm font-medium text-text-1">
-              {config?.last_at ? formatRelativeTime(config.last_at) : "Never"}
-            </p>
-            {config?.last_at && (
-              <p className="text-[11px] text-text-3 mt-0.5">
-                {new Date(config.last_at).toLocaleString()}
-              </p>
-            )}
-          </div>
-          <div className="p-3 rounded-lg bg-surface-2">
-            <p className="text-xs text-text-3 mb-1">Status</p>
-            {config?.last_status ? (
-              <StatusBadge status={
-                config.last_status === "success" ? "success" :
-                config.last_status === "failed" ? "error" :
-                backing ? "running" : "pending"
-              } />
-            ) : (
-              <p className="text-sm text-text-2">No backups yet</p>
-            )}
-          </div>
-          <div className="p-3 rounded-lg bg-surface-2">
-            <p className="text-xs text-text-3 mb-1">Last Commit</p>
-            <p className="text-sm font-mono font-medium text-text-1">
-              {config?.last_sha || "—"}
-            </p>
-          </div>
-        </div>
-
-        {config?.last_status === "failed" && config.last_error && (
-          <div className="mt-3 flex items-start gap-2 p-3 rounded-lg bg-red-500/5 border border-red-500/20">
-            <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
-            <p className="text-xs text-red-300">{config.last_error}</p>
-          </div>
-        )}
-      </Card>
-
-      <Card>
-        <h3 className="text-sm font-semibold text-text-1 mb-4">
-          Data Management
-        </h3>
-        <div className="flex flex-wrap gap-2 md:gap-3">
-          <Button
-            variant="secondary"
-            onClick={async () => {
-              try {
-                const blob = await fetch("/api/v1/system/export", {
-                  credentials: "same-origin",
-                }).then((r) => r.blob());
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = `openpaw-backup-${new Date().toISOString().slice(0, 10)}.json`;
-                a.click();
-                URL.revokeObjectURL(url);
-                toast("success", "Data exported");
-              } catch {
-                toast("error", "Failed to export data");
-              }
-            }}
-            icon={<Download className="w-4 h-4" />}
-          >
-            Export Data
-          </Button>
-          <Button variant="secondary" icon={<Upload className="w-4 h-4" />}>
-            Import Data
-          </Button>
-        </div>
-      </Card>
-
-      {history.length > 0 && (
-        <Card padding={false}>
-          <div className="px-4 pt-4 pb-2">
-            <h3 className="text-sm font-semibold text-text-1">History</h3>
-          </div>
-          <DataTable
-            columns={[
-              {
-                key: "status",
-                header: "Status",
-                render: (item: BackupExecution) => (
-                  <StatusBadge status={
-                    item.status === "success" ? "success" :
-                    item.status === "failed" ? "error" : "running"
-                  } />
-                ),
-              },
-              {
-                key: "files",
-                header: "Files",
-                render: (item: BackupExecution) => (
-                  <span className="text-sm text-text-2">{item.files_count}</span>
-                ),
-              },
-              {
-                key: "sha",
-                header: "SHA",
-                render: (item: BackupExecution) => (
-                  <span className="text-sm font-mono text-text-2">
-                    {item.commit_sha || "—"}
-                  </span>
-                ),
-              },
-              {
-                key: "time",
-                header: "Time",
-                render: (item: BackupExecution) => (
-                  <span className="text-sm text-text-2">
-                    {formatRelativeTime(item.started_at)}
-                  </span>
-                ),
-              },
-              {
-                key: "duration",
-                header: "Duration",
-                render: (item: BackupExecution) => (
-                  <span className="text-sm text-text-2">
-                    {formatDuration(item.started_at, item.finished_at)}
-                  </span>
-                ),
-              },
-            ]}
-            data={history}
-            keyExtractor={(item) => item.id}
-          />
-        </Card>
-      )}
-    </div>
-  );
-}
-
-function AboutTab() {
-  const [version, setVersion] = useState("");
-
-  useEffect(() => {
-    api
-      .get<SystemInfo>("/system/info")
-      .then((data) => setVersion(data.version))
-      .catch(() => {});
-  }, []);
-
-  return (
-    <div className="relative rounded-xl overflow-hidden">
-      <img
-        src="/preset-bg/bg-7.webp"
-        alt=""
-        className="absolute inset-0 w-full h-full object-cover"
-      />
-      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/60 to-black/30" />
-      <div className="relative text-center py-16 px-6">
-        <img
-          src="/icon.webp"
-          alt="OpenPaw"
-          className="w-24 h-24 mx-auto mb-6 drop-shadow-[0_0_30px_rgba(232,75,165,0.5)]"
-        />
-        <h2 className="text-3xl font-bold text-white">OpenPaw</h2>
-        <p className="text-lg text-white/70 mt-2">Your AI-powered assistant</p>
-        {version && (
-          <p className="text-xs text-white/40 mt-4 font-mono">{version}</p>
-        )}
-        <div className="mt-8 pt-4 border-t border-white/10">
-          <p className="text-sm text-white/50">Created by Wynter Jones</p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function DangerTab() {
   const { toast } = useToast();
   const { logout } = useAuth();
@@ -3149,7 +1703,7 @@ function DangerTab() {
               Delete All Data
             </h3>
             <p className="text-xs text-text-3 mt-1">
-              Remove all services, schedules, logs, secrets, chat history, and
+              Remove all schedules, logs, context, tasks, chat history, and
               agent roles. Your account will remain intact but all application
               data will be permanently erased.
             </p>
@@ -3204,8 +1758,8 @@ function DangerTab() {
           <div className="flex items-center gap-3 p-3 rounded-lg bg-red-500/10 border border-red-500/20">
             <AlertTriangle className="w-5 h-5 text-red-400 flex-shrink-0" />
             <p className="text-sm text-red-300">
-              This will permanently delete all your services, schedules, logs,
-              secrets, chat history, and agent configurations.
+              This will permanently delete all your schedules, logs, context,
+              tasks, chat history, and agent configurations.
             </p>
           </div>
           <div>
@@ -3298,221 +1852,6 @@ function DangerTab() {
   );
 }
 
-function CompanionCard({
-  character,
-  agentRoles,
-  onChange,
-  onEdit,
-}: {
-  character: PixelLabCharacter;
-  agentRoles: AgentRole[];
-  onChange: () => void;
-  onEdit: (character: PixelLabCharacter) => void;
-}) {
-  const { toast } = useToast();
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const idle = clipForName(character, "idle");
-  const frames = idle?.frames?.length ? idle.frames : character.base_url ? [character.base_url] : [];
-
-  const toggleChatAvatar = async () => {
-    await api.put(`/pixellab/characters/${character.id}`, { pinned: !character.pinned });
-    await companionStore.loadAll();
-    onChange();
-  };
-  const assign = async (slug: string) => {
-    await api.put(`/pixellab/characters/${character.id}`, { agent_slug: slug });
-    await companionStore.loadAll();
-    onChange();
-  };
-  const remove = async () => {
-    setDeleting(true);
-    try {
-      await api.delete(`/pixellab/characters/${character.id}`);
-      await companionStore.loadAll();
-      onChange();
-      toast("success", "Companion deleted");
-    } catch (err) {
-      toast("error", err instanceof Error ? err.message : "Failed to delete companion");
-    } finally {
-      setDeleting(false);
-      setConfirmDelete(false);
-    }
-  };
-
-  return (
-    <Card>
-      <div className="flex items-start gap-3">
-        <div className="flex-shrink-0 rounded-lg bg-surface-2 p-1">
-          {frames.length > 0 ? (
-            <SpriteAnimation frames={frames} fps={idle?.fps ?? 4} size={56} autoCrop={Boolean(idle)} />
-          ) : (
-            <div className="w-14 h-14" />
-          )}
-        </div>
-        <div className="flex-1 min-w-0 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-semibold text-text-0 truncate">{character.name}</span>
-            <div className="flex items-center gap-1">
-              <Button
-                variant={character.pinned ? "secondary" : "ghost"}
-                size="sm"
-                onClick={toggleChatAvatar}
-                icon={character.pinned ? <CheckCircle className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
-                title={character.pinned ? "Disable this animated chat avatar" : "Use this companion in chat"}
-              >
-                {character.pinned ? "In chat" : "Use in chat"}
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => onEdit(character)} icon={<Pencil className="w-3.5 h-3.5" />}>
-                <span className="sr-only">Edit</span>
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(true)} icon={<Trash2 className="w-3.5 h-3.5" />}>
-                <span className="sr-only">Delete</span>
-              </Button>
-            </div>
-          </div>
-          <Select
-            label="Chat avatar for"
-            value={character.agent_slug}
-            onChange={(e) => assign(e.target.value)}
-            options={[
-              { value: "", label: "Any agent (fallback)" },
-              ...agentRoles.map((a) => ({ value: a.slug, label: a.name })),
-            ]}
-          />
-        </div>
-      </div>
-
-      <Modal open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete companion" size="sm">
-        <div className="space-y-4">
-          <p className="text-sm text-text-2">
-            Delete companion <span className="font-semibold text-text-0">{character.name}</span>? This removes its
-            sprites and animations and can't be undone.
-          </p>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setConfirmDelete(false)} disabled={deleting}>
-              Cancel
-            </Button>
-            <Button variant="danger" onClick={remove} loading={deleting} icon={<Trash2 className="w-4 h-4" />}>
-              Delete
-            </Button>
-          </div>
-        </div>
-      </Modal>
-    </Card>
-  );
-}
-
-function CompanionTab() {
-  const { toast } = useToast();
-  // The management list shows every companion, including ones scoped to
-  // another workspace — otherwise re-scoping one would make it disappear.
-  const { library: characters } = useCompanionStore();
-  const [configured, setConfigured] = useState(false);
-  const [keyInput, setKeyInput] = useState("");
-  const [savingKey, setSavingKey] = useState(false);
-  const [wizardOpen, setWizardOpen] = useState(false);
-  const [editChar, setEditChar] = useState<PixelLabCharacter | null>(null);
-  const [agentRoles, setAgentRoles] = useState<AgentRole[]>([]);
-
-  const reload = useCallback(() => {
-    api.get<{ configured: boolean }>("/settings/pixellab-api-key").then((d) => setConfigured(d.configured)).catch(() => {});
-    api.get<AgentRole[]>("/agent-roles").then(setAgentRoles).catch(() => {});
-    companionStore.loadAll().catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    reload();
-  }, [reload]);
-
-  const saveKey = async () => {
-    if (!keyInput.trim()) return;
-    setSavingKey(true);
-    try {
-      await api.put("/settings/pixellab-api-key", { api_key: keyInput.trim() });
-      setConfigured(true);
-      setKeyInput("");
-      toast("success", "PixelLab key saved");
-    } catch (err) {
-      toast("error", err instanceof Error ? err.message : "Failed to save key");
-    } finally {
-      setSavingKey(false);
-    }
-  };
-
-  return (
-    <div className="space-y-6">
-      <Card>
-        <h3 className="text-sm font-semibold text-text-1 mb-1">PixelLab API Key</h3>
-        <p className="text-xs text-text-3 mb-4">
-          Used to generate and animate pixel-art companions. Stored encrypted; never sent to the browser.
-        </p>
-        <div
-          className={`flex items-center gap-3 p-3 rounded-lg border mb-4 ${
-            configured ? "bg-green-500/5 border-green-500/20" : "bg-amber-500/5 border-amber-500/20"
-          }`}
-        >
-          <CheckCircle className={`w-4 h-4 flex-shrink-0 ${configured ? "text-green-400" : "text-amber-400"}`} />
-          <p className={`text-sm font-medium ${configured ? "text-green-400" : "text-amber-400"}`}>
-            {configured ? "Configured" : "Not configured"}
-          </p>
-        </div>
-        <div className="max-w-sm space-y-3">
-          <Input
-            label={configured ? "Replace key" : "API Key"}
-            type="password"
-            value={keyInput}
-            onChange={(e) => setKeyInput(e.target.value)}
-            placeholder="PixelLab API key"
-          />
-          <Button onClick={saveKey} loading={savingKey} disabled={!keyInput.trim()} icon={<Save className="w-4 h-4" />}>
-            Validate & Save
-          </Button>
-        </div>
-      </Card>
-
-      <Card>
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h3 className="text-sm font-semibold text-text-1">Companions</h3>
-            <p className="text-xs text-text-3">
-              Use them during live AI replies while completed messages keep each agent's regular avatar.
-            </p>
-          </div>
-          <Button onClick={() => { setEditChar(null); setWizardOpen(true); }} icon={<Plus className="w-4 h-4" />} disabled={!configured}>
-            Create companion
-          </Button>
-        </div>
-        {characters.length === 0 ? (
-          <EmptyState
-            icon={<Sparkles className="w-8 h-8" />}
-            title="No companions yet"
-            description={configured ? "Create your first pixel-art companion." : "Add a PixelLab API key to get started."}
-          />
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {characters.map((c) => (
-              <CompanionCard
-                key={c.id}
-                character={c}
-                agentRoles={agentRoles}
-                onChange={reload}
-                onEdit={(char) => { setEditChar(char); setWizardOpen(true); }}
-              />
-            ))}
-          </div>
-        )}
-      </Card>
-
-      <CompanionWizard
-        open={wizardOpen}
-        editCharacter={editChar}
-        onClose={() => { setWizardOpen(false); setEditChar(null); reload(); }}
-      />
-    </div>
-  );
-}
-
 export function Settings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab: TabId = TABS.find(tab => tab.id === searchParams.get("tab"))?.id || "profile";
@@ -3522,15 +1861,9 @@ export function Settings() {
     general: <GeneralTab />,
     keyboard: <KeyboardTab />,
     notifications: <NotificationsTab />,
-    network: <NetworkTab />,
-    models: <ModelsTab />,
+    engines: <EnginesTab />,
     dreaming: <Dreaming />,
     design: <DesignTab />,
-    companion: <CompanionTab />,
-    security: <SecurityTab />,
-    system: <SystemTab />,
-    backup: <BackupTab />,
-    about: <AboutTab />,
     danger: <DangerTab />,
   };
 

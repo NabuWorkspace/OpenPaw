@@ -1075,26 +1075,3 @@ func (h *WorkspacesHandler) RemoveDirectory(w http.ResponseWriter, r *http.Reque
 
 	w.WriteHeader(http.StatusNoContent)
 }
-
-// WorkspaceExtraDirs returns the absolute paths of every external directory
-// attached to a workspace that still exists on disk. Used by the agent
-// gateway to grant CLI providers access beyond the workspace's own files dir.
-func WorkspaceExtraDirs(db *database.DB, workspaceID string) []string {
-	rows, err := db.Query("SELECT path FROM workspace_directories WHERE workspace_id = ? ORDER BY created_at ASC", workspaceID)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-
-	var dirs []string
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			continue
-		}
-		if info, err := os.Stat(path); err == nil && info.IsDir() {
-			dirs = append(dirs, path)
-		}
-	}
-	return dirs
-}

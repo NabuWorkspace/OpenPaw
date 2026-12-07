@@ -72,8 +72,26 @@ async function request<T>(path: string, options: RequestInit = {}, extras: Reque
   return res.json();
 }
 
+// Components that mount together often ask for the same thing at once
+// (notifications, workspaces, provider...). Share one in-flight GET per path
+// so a page load doesn't queue duplicates behind the browser's connection
+// limit. Each caller gets its own copy, so in-place sorts can't leak across.
+const inflight = new Map<string, Promise<unknown>>();
+
+function sharedGet<T>(path: string): Promise<T> {
+  let p = inflight.get(path);
+  if (!p) {
+    p = request<unknown>(path).finally(() => inflight.delete(path));
+    inflight.set(path, p);
+  }
+  return p.then(data => (data === undefined ? data : structuredClone(data)) as T);
+}
+
 export const api = {
-  get: <T>(path: string) => request<T>(path),
+  get: <T>(path: string) => sharedGet<T>(path),
+  /** A GET that never joins an in-flight request: use when the data just changed
+      (e.g. a reload triggered by a "message saved" event). */
+  getFresh: <T>(path: string) => request<T>(path),
   getQuiet: <T>(path: string) => request<T>(path, {}, { noAuthRedirect: true }),
   post: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
@@ -86,5 +104,4 @@ export const api = {
 
 // Re-export types and helpers for backwards compatibility
 export * from './types';
-export { contextApi, gatewayFiles, agentFiles, agentMemories, skills, threadMembers, agentSkills, notificationsApi, heartbeatApi, dreamingApi, agentLibrary, toolLibrary, toolExtra, skillLibrary, skillsSh, secretsApi, projectsApi, agentTasks, mediaApi, terminalApi, threadPins, parseConfirmation, parseToolSummary, parseWidgets } from './api-helpers';
-export type { SecretCheckResult } from './api-helpers';
+export { contextApi, agentFiles, agentMemories, threadMembers, notificationsApi, heartbeatApi, dreamingApi } from './api-helpers';

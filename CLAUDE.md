@@ -2,7 +2,9 @@
 
 ## Architecture & Build Pipeline
 
-OpenPaw is a **single-binary Go application** with an embedded React frontend.
+OpenPaw is a **single-binary Go application** with an embedded React frontend: a chief-of-staff team of agents (Chief, Scout, Critic) that sits beside Build. Coding goes to Build via `build_dispatch`. OpenPaw never grows its own coding, terminal, tool-builder or dashboard features.
+
+**agy rule:** reach Antigravity only via `agy acp` agent turns. Never call it for one-shot utility work, never read its OAuth tokens, never spoof clientInfo. Utility calls go to `ProviderRouter.Utility()` (claude-code → codex).
 
 ### Stack
 | Layer | Tech | Location |
@@ -10,7 +12,8 @@ OpenPaw is a **single-binary Go application** with an embedded React frontend.
 | Backend | Go 1.25 + chi router + SQLite | `cmd/openpaw/`, `internal/` |
 | Frontend | React 19 + TypeScript 5.9 + Tailwind v4 | `web/frontend/src/` |
 | Embedding | `go:embed all:frontend/dist` | `web/embed.go` |
-| AI Engine | OpenRouter API (default); Claude Code / Codex CLI opt-in | `internal/agents/` |
+| AI Engines | `claude`, `codex`, `agy` CLIs only (no API keys) | `internal/providers/`, `internal/agents/` |
+| Build bridge | Dispatch/read Build sessions at `:7420` | `internal/agents/build.go` |
 | Database | SQLite (WAL mode, embedded migrations) | `internal/database/` |
 
 ### Build Order (IMPORTANT)
@@ -41,6 +44,7 @@ For development, run frontend and backend separately:
 - `just dev` — Vite dev server on `:5173` with HMR (proxies `/api` to `:8080`)
 - `just serve` — Go backend on `:8080`
 - `just dev-full` — Both in parallel
+- `just install-service` — launchd service on `:41295` (loopback + tailnet IP, data `~/.openpaw`), served as `http://paw.go/`
 
 ### Database
 
@@ -95,7 +99,7 @@ Skills auto-activate when you use these phrases. Workflow details are in `.claud
 | `go-handler-agent` | Go HTTP handlers following chi/helpers/audit patterns |
 | `page-builder` | React pages with design tokens and existing component library |
 | `migration-agent` | SQLite migrations following numbered convention |
-| `prompt-engineer` | AI agent system prompts and gateway routing logic |
+| `prompt-engineer` | Agent system prompts, SOUL/RUNBOOK files |
 | `theme-agent` | OKLCH color system, design tokens, theming pipeline |
 | `websocket-agent` | WebSocket hub extensions and real-time features |
 

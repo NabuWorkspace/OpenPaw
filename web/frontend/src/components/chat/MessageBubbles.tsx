@@ -2,16 +2,12 @@ import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { DollarSign, Zap, Download, Wrench, Minimize2, OctagonX, MessageSquare, UserRound } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { ChatMessage, AgentRole, WidgetPayload, SubAgentTask, Reaction } from '../../lib/api';
-import { api, parseConfirmation, parseToolSummary, parseWidgets } from '../../lib/api';
+import type { ChatMessage, AgentRole, Reaction } from '../../lib/api';
+import { api } from '../../lib/api';
 import { cleanToolColons, resolveMessageRole, type StreamingTool, type CostInfo } from '../../lib/chatUtils';
 import { mentionComponents } from './MentionSystem';
 import { ToolActivityPanel, StreamingToolPanel } from './ToolPanels';
-import { ConfirmationCardUI, ToolSummaryCardUI } from './Cards';
-import { WidgetRenderer } from '../widgets/WidgetRenderer';
-import { SubAgentPanel } from './SubAgentPanel';
 import { EmojiPicker } from './EmojiPicker';
-import { CompanionAvatar } from '../companion/CompanionAvatar';
 import { localFileSrc, splitPastedImages } from './messageDisplay';
 
 function ReactionBar({ reactions, onReact, trailing }: { reactions?: Reaction[]; onReact: (emoji: string) => void; trailing?: ReactNode }) {
@@ -81,9 +77,9 @@ function ThreadAction({
     }
     if (participantMessage.role !== 'assistant') continue;
     const role = resolveMessageRole(roles, participantMessage.agent_role_slug);
-    const key = participantMessage.agent_role_slug || 'gateway';
+    const key = participantMessage.agent_role_slug || 'assistant';
     participantMap.set(key, {
-      label: role?.name || 'Gateway',
+      label: role?.name || 'Assistant',
       avatarPath: role?.avatar_path || '/gateway-avatar.png',
     });
   }
@@ -190,21 +186,32 @@ function ThinkingIndicator({ label = 'Thinking…' }: { label?: string }) {
   );
 }
 
-export function StreamingMessage({ text, tools, cost, role, roles, widgets, subAgentTasks }: {
+export function AgentAvatar({ role, active = false }: { role: AgentRole | null; active?: boolean }) {
+  return (
+    <div className="relative flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden rounded-xl bg-surface-2/90 ring-1 ring-border-1">
+      {role ? (
+        <img src={role.avatar_path} alt={role.name} className="h-10 w-10 rounded-xl object-cover" />
+      ) : !active ? (
+        <img src="/gateway-avatar.png" alt="AI" className="h-10 w-10 rounded-xl object-cover" />
+      ) : (
+        <span className="h-4 w-4 animate-pulse rounded-full bg-surface-3" aria-hidden="true" />
+      )}
+    </div>
+  );
+}
+
+export function StreamingMessage({ text, tools, cost, role, roles }: {
   text: string;
   tools: StreamingTool[];
   cost: CostInfo | null;
   role: AgentRole | null;
   roles: AgentRole[];
-  widgets?: WidgetPayload[];
-  subAgentTasks?: SubAgentTask[];
 }) {
   return (
     <div className="streaming-entrance flex flex-col md:flex-row gap-1 md:gap-3">
       <div className="flex items-center gap-2 md:block">
-        {/* CompanionAvatar keeps the active reply animated, while showing a
-            neutral placeholder until the working agent is known. */}
-        <CompanionAvatar role={role} active />
+        {/* Neutral placeholder until the working agent is known. */}
+        <AgentAvatar role={role} active />
         {role ? (
           <p className="text-sm font-semibold text-accent-primary md:hidden">{role.name}</p>
         ) : (
@@ -234,12 +241,6 @@ export function StreamingMessage({ text, tools, cost, role, roles, widgets, subA
         ) : (
           <ThinkingIndicator />
         )}
-        {subAgentTasks && subAgentTasks.length > 0 && (
-          <SubAgentPanel tasks={subAgentTasks} roles={roles} />
-        )}
-        {widgets && widgets.length > 0 && widgets.map((w, i) => (
-          <WidgetRenderer key={`sw-${i}`} widget={w} />
-        ))}
         <StreamingToolPanel tools={tools} />
         {cost && (
           <div className="flex items-center gap-3 mt-2 px-1 text-[10px] text-text-3">
@@ -347,7 +348,7 @@ function ChatSummaryBubble({ message, roles }: { message: ChatMessage; roles: Ag
   );
 }
 
-export function MessageBubble({ message, roles, onRefresh, userAvatarPath, onReact, onOpenThread }: { message: ChatMessage; roles: AgentRole[]; onRefresh: () => void; userAvatarPath?: string; onReact?: (messageId: string, emoji: string) => void; onOpenThread?: (message: ChatMessage) => void }) {
+export function MessageBubble({ message, roles, userAvatarPath, onReact, onOpenThread }: { message: ChatMessage; roles: AgentRole[]; userAvatarPath?: string; onReact?: (messageId: string, emoji: string) => void; onOpenThread?: (message: ChatMessage) => void }) {
   const isUser = message.role === 'user';
   const role = resolveMessageRole(roles, message.agent_role_slug);
 
@@ -356,16 +357,13 @@ export function MessageBubble({ message, roles, onRefresh, userAvatarPath, onRea
   if (isUser) return <UserMessageBubble message={message} roles={roles} userAvatarPath={userAvatarPath} onReact={onReact} onOpenThread={onOpenThread} />;
   if (message.role === 'system') return <ChatSummaryBubble message={message} roles={roles} />;
 
-  const confirmation = parseConfirmation(message.content);
-  const toolSummary = !confirmation ? parseToolSummary(message.content) : null;
-  const widgets = parseWidgets(message.widget_data);
   const toolCalls = message.tool_calls ?? [];
   const hasTools = toolCalls.length > 0;
 
   return (
     <div className="flex flex-col md:flex-row gap-1 md:gap-3">
       <div className="flex items-center gap-2 md:block">
-        <CompanionAvatar role={role} />
+        <AgentAvatar role={role} />
         {role && (
           <p className="text-sm font-semibold text-accent-primary md:hidden">{role.name}</p>
         )}
@@ -374,12 +372,7 @@ export function MessageBubble({ message, roles, onRefresh, userAvatarPath, onRea
         {role && (
           <p className="text-xs font-medium text-accent-primary mb-0.5 px-1 hidden md:block">{role.name}</p>
         )}
-        {confirmation ? (
-          <ConfirmationCardUI card={confirmation} threadId={message.thread_id} onUpdate={onRefresh} />
-        ) : toolSummary ? (
-          <ToolSummaryCardUI card={toolSummary} />
-        ) : (
-          <>
+        <>
             <div className="chat-bubble rounded-2xl rounded-tl-md px-5 py-4 md:px-6 md:py-5 text-base font-medium text-text-1">
               <div className="prose-chat">
                 <ReactMarkdown remarkPlugins={[remarkGfm]} components={mentionComponents(roles)}>{cleanToolColons(message.content, (message.tool_calls?.length ?? 0) > 0)}</ReactMarkdown>
@@ -412,11 +405,7 @@ export function MessageBubble({ message, roles, onRefresh, userAvatarPath, onRea
                 </div>
               </div>
             )}
-            {widgets && widgets.map((w, i) => (
-              <WidgetRenderer key={`w-${message.id}-${i}`} widget={w} />
-            ))}
-          </>
-        )}
+        </>
         {hasTools && toolsOpen && (
           <ToolActivityPanel tools={toolCalls} defaultExpanded />
         )}

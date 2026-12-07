@@ -134,3 +134,21 @@ func TestSetNextRun_ClearsOnBadExpression(t *testing.T) {
 		t.Error("next_run_at kept a value for an unparseable expression")
 	}
 }
+
+// Cron fires in local time; next_run_at must name that same instant, not the
+// wall-clock time read as UTC (a 07:30 brief showed as 02:30 in EST).
+func TestAddSchedule_NextRunIsLocalWallClock(t *testing.T) {
+	orig := time.Local
+	time.Local = time.FixedZone("EST", -5*3600)
+	t.Cleanup(func() { time.Local = orig })
+
+	db := newSchedulerTestDB(t)
+	s := New(db)
+	insertSchedule(t, db, "brief", nil)
+	s.AddSchedule(ScheduleConfig{ID: "brief", CronExpr: "0 30 7 * * *", AgentRoleSlug: "chief", PromptContent: "go"})
+
+	next := nextRunOf(t, db, "brief")
+	if h, m := next.Time.In(time.Local).Hour(), next.Time.In(time.Local).Minute(); h != 7 || m != 30 {
+		t.Fatalf("next_run_at = %v (local %02d:%02d), want 07:30 local", next.Time, h, m)
+	}
+}

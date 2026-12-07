@@ -57,7 +57,7 @@ test.describe('Chat', () => {
     await input.fill('Hello from E2E test');
     await input.press('Enter');
 
-    await expect(page.getByText('Hello from E2E test')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('paragraph').filter({ hasText: 'Hello from E2E test' })).toBeVisible({ timeout: 10_000 });
   });
 
   test('chat panel has search', async ({ page }) => {
@@ -80,7 +80,8 @@ test.describe('Chat', () => {
     await expect(input).toBeVisible({ timeout: 5_000 });
     await input.fill('Hello rename test');
     await input.press('Enter');
-    await expect(page.getByText('Hello rename test')).toBeVisible({ timeout: 10_000 });
+    // The thread auto-titles from the first message, so match the message bubble only.
+    await expect(page.getByRole('paragraph').filter({ hasText: 'Hello rename test' })).toBeVisible({ timeout: 10_000 });
 
     // Open the thread list sidebar (may have closed after selecting thread)
     const showThreadsBtn = page.locator('button:has(svg.lucide-panel-left-open)');
@@ -91,7 +92,7 @@ test.describe('Chat', () => {
     // Find the thread row in the sidebar — it is a group div wrapping the thread button.
     // The thread button has pr-16 and contains the thread title text.
     // We hover the row to reveal the Pencil button (opacity-0 → opacity-100 on group-hover).
-    const threadRow = page.locator('div.group.relative.rounded-lg').first();
+    const threadRow = page.locator('div.group.relative.rounded-lg[aria-current="true"]');
     await expect(threadRow).toBeVisible({ timeout: 5_000 });
     await threadRow.hover();
 
@@ -130,7 +131,7 @@ test.describe('Chat', () => {
     await input.press('Enter');
 
     // Verify the message appears
-    await expect(page.getByText(longMessage.substring(0, 30))).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('paragraph').filter({ hasText: longMessage.substring(0, 30) })).toBeVisible({ timeout: 10_000 });
 
     // Check no horizontal overflow
     const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
@@ -142,7 +143,9 @@ test.describe('Chat', () => {
     await page.goto('/chat');
     await page.waitForLoadState('networkidle');
 
-    // Create a new chat
+    // Create a new chat, remembering the thread id the server hands back
+    const created = page.waitForResponse(r =>
+      r.request().method() === 'POST' && /\/api\/v1\/chat\/threads$/.test(r.url()));
     await page.getByRole('button', { name: /new chat/i }).first().click();
 
     // Send a message so the thread is saved and visible in the sidebar
@@ -150,7 +153,7 @@ test.describe('Chat', () => {
     await expect(input).toBeVisible({ timeout: 5_000 });
     await input.fill('Hello delete test');
     await input.press('Enter');
-    await expect(page.getByText('Hello delete test')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('paragraph').filter({ hasText: 'Hello delete test' })).toBeVisible({ timeout: 10_000 });
 
     // Open the thread list sidebar (may have closed after selecting thread)
     const showThreadsBtn = page.locator('button:has(svg.lucide-panel-left-open)');
@@ -158,18 +161,15 @@ test.describe('Chat', () => {
       await showThreadsBtn.click();
     }
 
-    // Count threads before deletion so we can verify one is removed
-    const threadRows = page.locator('div.group.relative.rounded-lg');
-    const countBefore = await threadRows.count();
-    expect(countBefore).toBeGreaterThan(0);
-
-    // Hover the first thread row to reveal the action buttons
-    const firstRow = threadRows.first();
-    await expect(firstRow).toBeVisible({ timeout: 5_000 });
-    await firstRow.hover();
+    // Target the active thread; the sidebar only lists the latest threads, so a
+    // row count would not drop once older threads slide in.
+    const threadId: string = (await (await created).json()).id;
+    const row = page.locator('div.group.relative.rounded-lg[aria-current="true"]');
+    await expect(row).toBeVisible({ timeout: 5_000 });
+    await row.hover();
 
     // Click the Trash2 (delete) button — this opens the Delete Chat modal
-    const trashBtn = firstRow.locator('button:has(svg.lucide-trash-2)');
+    const trashBtn = row.locator('button:has(svg.lucide-trash-2)');
     await expect(trashBtn).toBeVisible({ timeout: 3_000 });
     await trashBtn.click();
 
@@ -183,12 +183,8 @@ test.describe('Chat', () => {
     // Modal should close
     await expect(modal).not.toBeVisible({ timeout: 5_000 });
 
-    // If we deleted the only thread (or the active one), the empty state should appear
-    if (countBefore === 1) {
-      await expect(page.getByText('No chat selected')).toBeVisible({ timeout: 5_000 });
-    } else {
-      // Otherwise, there should be one fewer thread in the sidebar
-      await expect(threadRows).toHaveCount(countBefore - 1, { timeout: 5_000 });
-    }
+    // The thread is gone: the API no longer knows it
+    const res = await page.request.get(`/api/v1/chat/threads/${threadId}/messages`);
+    expect(res.status()).toBe(404);
   });
 });

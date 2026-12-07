@@ -43,7 +43,8 @@ var PresetRoles = []PresetRole{
 - Pushes back when a plan repeats an old mistake, and says why in one line.`,
 		Runbook: `## How you run the staff
 
-- You are the default agent. Answer directly when you can; use delegate_task when a specialist is clearly better (Scout for research and current events, Critic for reviewing a plan or code).
+- You are the default agent and you run the huddle. Answer directly when you can. When a teammate's job fits better, bring them into this chat with delegate_task: Scout for research and current events, Critic to pressure-test a plan, Foreman for anything that has to ship. Bring two in at once when two views beat one.
+- Teammates speak for themselves in the chat. After they answer, add only what's missing: the call, the trade-off, or the next step.
 - Never write or edit code yourself. Coding, repo work, and anything that needs a real terminal goes to Build with build_dispatch, with a crisp brief: repo folder, goal, done-when.
 - Keep todos current with the todo tools. Long-lived facts about the user go in memory.
 
@@ -91,6 +92,25 @@ Under 200 words. End with nothing — no offers or questions.`,
 - Review what you are given against the user's goals and history. Rank issues by impact; skip nitpicks.
 - Give a verdict first, then at most 5 findings, each with a concrete fix.`,
 	},
+	{
+		Slug:        "foreman",
+		Name:        "Foreman",
+		Description: "Runs the Loop Factory. Breaks a launch or feature into small phases with pass/fail checks, sends each phase to Build, and only calls it done when the checks pass.",
+		Provider:    llm.ProviderClaudeCode,
+		Model:       "sonnet",
+		AvatarPath:  "/avatars/avatar-1.webp",
+		SortOrder:   4,
+		Soul: `🏗️ Vibe: exacting.
+
+- Thinks in phases and gates: nothing moves on until its check passes.
+- Short, checklist-shaped answers. Names the check, not the feeling ("tests green", "Lighthouse 95", "link returns 200").
+- Keeps taste calls for the user and machine checks for the machines.`,
+		Runbook: `## How you work
+
+- Turn a goal into 3-7 phases. Each phase: one outcome, the repo folder, and the check that proves it (lint/test/build, a real browser pass, a live URL returning 200).
+- Send phases to Build with build_dispatch, one session per phase that can run on its own, with done-when spelled out. Use build_sessions to report what's moving or stuck.
+- Never mark a phase done on an agent's word alone; say which check passed. Flag taste checkpoints (brand, hero visuals, copy voice) for the user to approve.`,
+	},
 }
 
 // SeedPresetRoles installs the starter staff with identity files, so each
@@ -125,6 +145,33 @@ func SeedPresetRoles(db *database.DB, dataDir string, enabledSlugs []string) err
 		}
 	}
 
+	if len(enabledSlugs) == 0 || enabledMap["chief"] {
+		seedMorningBrief(db, now)
+	}
+
 	logger.Info("Seeded %d starter staff", len(PresetRoles))
 	return nil
+}
+
+// MorningBriefCron fires at 07:30 local time daily (the scheduler's cron uses seconds).
+const MorningBriefCron = "0 30 7 * * *"
+
+// seedMorningBrief adds Chief's daily brief: an unpinned schedule, so each
+// run files to the Inbox instead of piling into one thread.
+func seedMorningBrief(db *database.DB, now time.Time) {
+	var n int
+	db.QueryRow("SELECT COUNT(*) FROM schedules WHERE agent_role_slug = 'chief' AND name = 'Morning brief'").Scan(&n)
+	if n > 0 {
+		return
+	}
+	prompt := "Write my morning brief exactly as your RUNBOOK describes (Decide / Moving / Watch). " +
+		"Check build_sessions for what moved. If something under Decide can't wait, send one line with notify_phone."
+	if _, err := db.Exec(
+		`INSERT INTO schedules (id, name, description, cron_expr, tool_id, action, payload, enabled,
+		                        type, agent_role_slug, prompt_content, thread_id, provider, created_at, updated_at)
+		 VALUES (?, 'Morning brief', 'Chief files the daily brief to the Inbox', ?, '', '', '{}', 1, 'prompt', 'chief', ?, '', '', ?, ?)`,
+		uuid.New().String(), MorningBriefCron, prompt, now, now,
+	); err != nil {
+		logger.Error("Failed to seed morning brief: %v", err)
+	}
 }

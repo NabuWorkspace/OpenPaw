@@ -55,16 +55,13 @@ export function MobileWorkspaceSwitcher() {
     };
   }, [open]);
 
-  // This switcher is rendered inside the global terminal screen. Update the
-  // active workspace without reloading and destroying the live xterm canvases.
+  // Data everywhere is workspace-scoped, so a switch reloads the app.
   const switchTo = async (id: string) => {
     setOpen(false);
     if (active && id === active.id) return;
     try {
       await workspaces.setActive(id);
-      const next = list.find((ws) => ws.id === id) ?? null;
-      setActive(next);
-      window.dispatchEvent(new CustomEvent('openpaw:workspace-changed', { detail: next }));
+      window.location.reload();
     } catch {
       /* ignore */
     }
@@ -76,11 +73,7 @@ export function MobileWorkspaceSwitcher() {
     try {
       const ws = await workspaces.create(name);
       await workspaces.setActive(ws.id);
-      setList((prev) => [...prev, ws]);
-      setActive(ws);
-      setCreating(false);
-      setNewName('');
-      window.dispatchEvent(new CustomEvent('openpaw:workspace-changed', { detail: ws }));
+      window.location.reload();
     } catch {
       /* ignore */
     }

@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/openpaw/openpaw/internal/database"
 	"github.com/openpaw/openpaw/internal/models"
 )
@@ -112,44 +111,4 @@ func (h *LogsHandler) Stats(w http.ResponseWriter, r *http.Request) {
 		"total_tokens":   int(archivedInTok) + int(archivedOutTok) + liveInTok + liveOutTok,
 		"total_activity": int(archivedActivity) + liveActivity,
 	})
-}
-
-func (h *LogsHandler) ToolLogs(w http.ResponseWriter, r *http.Request) {
-	toolID := chi.URLParam(r, "id")
-
-	limit := 100
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if n, err := strconv.Atoi(l); err == nil && n > 0 && n <= 1000 {
-			limit = n
-		}
-	}
-
-	rows, err := h.db.Query(
-		`SELECT a.id, a.user_id, COALESCE(u.username, a.user_id), a.action, a.category, a.target, a.target_id, a.details, a.created_at
-			FROM audit_logs a LEFT JOIN users u ON a.user_id = u.id
-			WHERE a.target = 'tool' AND a.target_id = ? ORDER BY a.created_at DESC LIMIT ?`,
-		toolID, limit,
-	)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list service logs")
-		return
-	}
-	defer rows.Close()
-
-	logs := []models.AuditLog{}
-	for rows.Next() {
-		var l models.AuditLog
-		var username sql.NullString
-		if err := rows.Scan(&l.ID, &l.UserID, &username, &l.Action, &l.Category, &l.Target, &l.TargetID, &l.Details, &l.CreatedAt); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to scan log")
-			return
-		}
-		if username.Valid {
-			l.Username = username.String
-		} else {
-			l.Username = l.UserID
-		}
-		logs = append(logs, l)
-	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"logs": logs})
 }

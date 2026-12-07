@@ -6,9 +6,7 @@
  * numbering renders as a broken image.
  *
  * This is deliberately ONE constant rather than a copy per page. It used to be
- * duplicated across Setup, AgentEdit, GatewayEdit and Agents, and they drifted:
- * the gateway picker was left on 45 avatars while the agent picker had 141, and
- * the create-agent modal offered only a hardcoded 6.
+ * duplicated across pages, and the copies drifted.
  *
  * To add avatars: drop the files in and raise AVATAR_COUNT.
  */

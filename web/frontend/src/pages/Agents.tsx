@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router";
-import { Bot, Plus, Upload, X, Shield, Cpu, ClipboardList } from "lucide-react";
+import { Bot, Plus, Upload, X, Shield, Cpu } from "lucide-react";
 import { Header } from "../components/Header";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
@@ -17,61 +17,19 @@ import { FolderSection } from "../components/FolderSection";
 import { useFolderGrouping } from "../hooks/useFolderGrouping";
 import { useToast } from "../components/Toast";
 import { Toggle } from "../components/Toggle";
-import { api, agentTasks, type AgentRole } from "../lib/api";
+import { api, type AgentRole } from "../lib/api";
 import { workspaces } from "../lib/api-helpers";
 import { PRESET_AVATARS } from "../lib/avatars";
+import { ModelInput } from "../components/ModelInput";
+import { ENGINES, engineLabel, engineReady, fetchEngineInfo, useEngineModels, type EngineInfo } from "../lib/provider";
 
-
-const MODEL_OPTIONS = [
-  { id: "anthropic/claude-haiku-4.5", label: "Haiku 4.5" },
-  { id: "anthropic/claude-sonnet-5", label: "Sonnet 5" },
-  { id: "anthropic/claude-opus-5", label: "Opus 5" },
-  { id: "anthropic/claude-fable-5", label: "Fable 5" },
-];
-
-const PROVIDER_LABELS: Record<string, string> = {
-  "": "Chat default",
-  openrouter: "OpenRouter",
-  "claude-code": "Claude Code",
-  codex: "Codex",
-};
-
-interface ProviderStatus {
-  configured?: boolean;
-  available?: boolean;
-}
-
-interface ProviderInfo {
-  active: string;
-  providers: Record<string, ProviderStatus>;
-}
-
-function providerUsable(name: string, status?: ProviderStatus) {
-  if (name === "") return true;
-  if (name === "openrouter") return Boolean(status?.configured);
-  return Boolean(status?.available ?? status?.configured);
-}
 
 function formatProviderName(provider: string): string {
-  return PROVIDER_LABELS[provider] || provider;
+  return provider ? engineLabel(provider) : "App default";
 }
 
 function formatModelName(model: string): string {
-  const known: Record<string, string> = {
-    "anthropic/claude-haiku-4.5": "Haiku 4.5",
-    "anthropic/claude-sonnet-5": "Sonnet 5",
-    "anthropic/claude-opus-5": "Opus 5",
-    "anthropic/claude-fable-5": "Fable 5",
-    // Legacy IDs kept so existing agents still render a friendly name.
-    "anthropic/claude-haiku-4-5": "Haiku 4.5",
-    "anthropic/claude-sonnet-4-6": "Sonnet 4.6",
-    "anthropic/claude-opus-4-6": "Opus 4.6",
-    haiku: "Haiku 4.5",
-    sonnet: "Sonnet 5",
-    opus: "Opus 5",
-    fable: "Fable 5",
-  };
-  if (known[model]) return known[model];
+  if (!model) return "default model";
   const parts = model.split("/");
   return parts[parts.length - 1];
 }
@@ -89,16 +47,17 @@ function CreateAgentModal({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
-  const [model, setModel] = useState("anthropic/claude-sonnet-5");
+  const [model, setModel] = useState("");
   const [provider, setProvider] = useState("");
-  const [providerInfo, setProviderInfo] = useState<ProviderInfo | null>(null);
+  const [providerInfo, setProviderInfo] = useState<EngineInfo | null>(null);
+  const models = useEngineModels(provider);
   const [avatarPath, setAvatarPath] = useState(PRESET_AVATARS[0]);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open || providerInfo) return;
-    api.get<ProviderInfo>("/settings/llm-provider")
+    fetchEngineInfo()
       .then(setProviderInfo)
       .catch((error) => console.warn("loadProviderInfo failed:", error));
   }, [open, providerInfo]);
@@ -155,7 +114,7 @@ function CreateAgentModal({
       setName("");
       setDescription("");
       setSystemPrompt("");
-      setModel("anthropic/claude-sonnet-5");
+      setModel("");
       setProvider("");
       setAvatarPath(PRESET_AVATARS[0]);
       toast("success", "Agent created");
@@ -249,7 +208,7 @@ function CreateAgentModal({
         <div>
           <label htmlFor="new-agent-provider" className="mb-2 flex items-center gap-1.5 text-xs font-medium text-text-1">
             <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
-            AI provider
+            Engine
           </label>
           <select
             id="new-agent-provider"
@@ -257,42 +216,28 @@ function CreateAgentModal({
             onChange={(event) => setProvider(event.target.value)}
             className="h-10 w-full rounded-lg border border-border-1 bg-surface-0 px-3 text-sm text-text-1 outline-none transition-colors focus:border-accent-primary focus:ring-2 focus:ring-accent-primary/20"
           >
-            {["", "openrouter", "claude-code", "codex"].map((name) => {
-              const usable = providerUsable(name, providerInfo?.providers?.[name]);
-              const activeLabel = formatProviderName(providerInfo?.active || "openrouter");
+            <option value="">
+              App default{providerInfo ? ` (${engineLabel(providerInfo.active)})` : ""}
+            </option>
+            {ENGINES.map((id) => {
+              const ok = engineReady(providerInfo?.providers?.[id]);
               return (
-                <option key={name || "default"} value={name} disabled={!usable}>
-                  {formatProviderName(name)}
-                  {name === "" ? ` (${activeLabel})` : usable ? "" : " — unavailable"}
+                <option key={id} value={id} disabled={!ok}>
+                  {engineLabel(id)}{ok ? "" : " — not installed"}
                 </option>
               );
             })}
           </select>
           <p className="mt-1.5 text-[11px] leading-relaxed text-text-3">
-            Pinned agents keep this engine even when the chat default changes.
+            Pinned agents keep this engine even when the app default changes.
           </p>
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-text-1 mb-2">
-            Model tier
+          <label htmlFor="new-agent-model" className="block text-xs font-medium text-text-1 mb-2">
+            Model
           </label>
-          <div className="flex gap-2">
-            {MODEL_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setModel(opt.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
-                  model === opt.id
-                    ? "bg-accent-primary/15 text-accent-primary border border-accent-primary/30"
-                    : "bg-surface-2 text-text-3 border border-border-1 hover:border-border-0"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <ModelInput id="new-agent-model" value={model} onChange={setModel} models={models} />
         </div>
 
         <div className="flex justify-end gap-2 pt-2">
@@ -315,6 +260,18 @@ function CreateAgentModal({
 
 const PAGE_SIZE = 12;
 
+function ChiefBadge() {
+  return (
+    <span
+      className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded bg-accent-primary/20 text-accent-primary font-medium"
+      title="Default agent: messages without an @mention go here"
+    >
+      <Shield className="w-2.5 h-2.5" aria-hidden="true" />
+      Chief of Staff
+    </span>
+  );
+}
+
 export function Agents() {
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -325,7 +282,6 @@ export function Agents() {
   const [view, setView] = usePersistentViewMode("agents", "grid");
   const [page, setPage] = useState(0);
   const [customFolders, setCustomFolders] = useState<string[]>([]);
-  const [taskCounts, setTaskCounts] = useState<Record<string, number>>({});
   const [workspaceNames, setWorkspaceNames] = useState<Record<string, string>>({});
 
   const loadRoles = useCallback(() => {
@@ -338,7 +294,6 @@ export function Agents() {
 
   useEffect(() => {
     loadRoles();
-    agentTasks.allCounts().then(setTaskCounts).catch(() => {});
     workspaces.list().then(list => {
       setWorkspaceNames(Object.fromEntries(list.map(w => [w.id, w.name])));
     }).catch((e) => { console.warn('load workspaces failed:', e); });
@@ -349,8 +304,9 @@ export function Agents() {
     setPage(0);
   };
 
-  const builderRole = roles.find((r) => r.slug === "builder");
-  const gatewayName = builderRole?.name || "Gateway";
+  // The chief of staff is the first enabled agent by sort order: messages with
+  // no @mention and no thread owner land there.
+  const chiefSlug = roles.find((r) => r.enabled && r.slug !== "builder")?.slug;
 
   const nonBuilderRoles = roles.filter((r) => r.slug !== "builder");
   const getFolder = useCallback((r: AgentRole) => r.folder || '', []);
@@ -372,36 +328,6 @@ export function Agents() {
     (page + 1) * PAGE_SIZE,
   );
 
-  const renderGatewayCard = () => (
-    <div className="mb-4">
-      <Card hover onClick={() => navigate("/agents/gateway")}>
-        <div className="flex items-center gap-3 md:gap-4">
-          <div className="relative flex-shrink-0">
-            <img src={builderRole?.avatar_path || "/gateway-avatar.png"} alt={gatewayName} className="w-10 h-10 md:w-12 md:h-12 rounded-xl" />
-            <div className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-accent-primary flex items-center justify-center ring-2 ring-surface-1">
-              <Shield className="w-2.5 h-2.5 text-white" />
-            </div>
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
-              <p className="text-base font-bold text-text-0 truncate">{gatewayName}</p>
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent-primary/20 text-accent-primary font-medium">Gateway</span>
-            </div>
-            <p className="text-xs text-text-3 truncate">Routes conversations, builds services, dashboards, and agents</p>
-          </div>
-          {/* Both badges are detail the card's own text already implies, so on
-              a phone they give way rather than squeezing the name. */}
-          <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-2 text-text-3 text-[10px] font-medium flex-shrink-0">
-            <Cpu className="w-2.5 h-2.5" />{builderRole?.model ? formatModelName(builderRole.model) : "—"}
-          </span>
-          <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-primary/10 text-accent-primary text-[10px] font-medium flex-shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-accent-primary" />Always active
-          </span>
-        </div>
-      </Card>
-    </div>
-  );
-
   const renderAgentContent = (items: AgentRole[]) => view === "grid" ? (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4">
       {items.map((role) => (
@@ -413,7 +339,10 @@ export function Agents() {
           </div>
           <div className="flex items-center gap-3 md:gap-4 mb-3">
             <img src={role.avatar_path} alt={role.name} className="w-12 h-12 md:w-14 md:h-14 rounded-2xl shadow-lg flex-shrink-0" />
-            <h3 className="text-lg md:text-xl font-bold text-text-0 pr-14 flex-1 min-w-0 truncate">{role.name}</h3>
+            <div className="pr-14 flex-1 min-w-0">
+              <h3 className="text-lg md:text-xl font-bold text-text-0 truncate">{role.name}</h3>
+              {role.slug === chiefSlug && <ChiefBadge />}
+            </div>
           </div>
           <p className="text-sm text-text-2 line-clamp-1 mb-3 leading-snug">{role.description}</p>
           <div className="flex items-center gap-2 flex-wrap">
@@ -424,12 +353,6 @@ export function Agents() {
             {role.workspace_id && (
               <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-surface-2 text-text-3" title="Only available in this workspace">
                 {workspaceNames[role.workspace_id] || "Workspace-only"}
-              </span>
-            )}
-            {(taskCounts[role.slug] || 0) > 0 && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-blue-500/15 text-blue-400 text-[10px] font-medium">
-                <ClipboardList className="w-2.5 h-2.5" />
-                {taskCounts[role.slug]} {taskCounts[role.slug] === 1 ? 'task' : 'tasks'}
               </span>
             )}
           </div>
@@ -445,6 +368,7 @@ export function Agents() {
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2">
                 <p className="text-base font-bold pt-2 text-text-0 truncate">{role.name}</p>
+                {role.slug === chiefSlug && <ChiefBadge />}
                 {role.workspace_id && (
                   <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-surface-2 text-text-3 flex-shrink-0" title="Only available in this workspace">
                     {workspaceNames[role.workspace_id] || "Workspace-only"}
@@ -456,11 +380,6 @@ export function Agents() {
             <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-2 text-text-3 text-[10px] font-medium flex-shrink-0">
               <Cpu className="w-2.5 h-2.5" />{formatProviderName(role.provider || "")} · {formatModelName(role.model)}
             </span>
-            {(taskCounts[role.slug] || 0) > 0 && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-400 text-[10px] font-medium flex-shrink-0">
-                <ClipboardList className="w-2.5 h-2.5" />{taskCounts[role.slug]}
-              </span>
-            )}
             <div className="flex items-center gap-1.5 md:gap-2 flex-shrink-0">
               {!role.is_preset && (
                 <button onClick={(e) => deleteRole(role.slug, role.name, e)} className="p-1.5 rounded-lg text-text-3 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer" title="Delete agent">
@@ -568,12 +487,11 @@ export function Agents() {
                 description={
                   search.trim()
                     ? "Try a different search term."
-                    : "Install from Templates or create a custom agent."
+                    : "Create an agent to add it to your staff."
                 }
               />
             ) : showFolderSections ? (
               <div className="space-y-4">
-                {renderGatewayCard()}
                 {folderGrouping.folders.map((folder) => {
                   const items = (folderGrouping.grouped.get(folder) || []).filter(role => {
                     if (!search.trim()) return true;
@@ -610,7 +528,6 @@ export function Agents() {
                   onPageChange={setPage}
                   label="agents"
                 />
-                {folderGrouping.selectedFolder === null && renderGatewayCard()}
                 {renderAgentContent(paginatedRoles)}
               </>
             )}

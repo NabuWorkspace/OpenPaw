@@ -1,6 +1,6 @@
 // execCommand is deprecated, but remains the only clipboard option in older
 // browsers and non-secure contexts. Keep it as a fallback for copy failures.
-export function copyWithExecCommand(value: string): boolean {
+function copyWithExecCommand(value: string): boolean {
   const textarea = document.createElement('textarea');
   textarea.value = value;
   textarea.setAttribute('readonly', '');

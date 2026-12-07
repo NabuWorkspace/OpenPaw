@@ -85,6 +85,9 @@ func (s *Server) setupMiddleware() {
 func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpRegistry *mcp.Registry, port int) {
 	authHandler := handlers.NewAuthHandler(s.DB, s.Auth, dataDir)
 	setupHandler := handlers.NewSetupHandler(s.DB, s.Auth, providers, dataDir)
+	if s.Scheduler != nil {
+		setupHandler.OnSeeded = s.Scheduler.LoadSchedules
+	}
 	schedulesHandler := handlers.NewSchedulesHandler(s.DB, s.Scheduler)
 	automationHandler := handlers.NewAutomationHandler(s.DB)
 	agentRolesHandler := handlers.NewAgentRolesHandler(s.DB, dataDir, s.FrontendFS, s.AgentManager)
@@ -223,10 +226,6 @@ func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpR
 				r.Post("/upload-avatar", agentRolesHandler.UploadAvatar)
 				// Task counts across all agents (before {slug} to avoid conflict)
 				// Gateway file endpoints (before {slug} to avoid conflict)
-				r.Get("/gateway/files", agentRolesHandler.GetGatewayFiles)
-				r.Get("/gateway/files/*", agentRolesHandler.GetGatewayFile)
-				r.Put("/gateway/files/*", agentRolesHandler.UpdateGatewayFile)
-				r.Get("/gateway/memory", agentRolesHandler.GetGatewayMemory)
 				r.Get("/{slug}", agentRolesHandler.Get)
 				r.Put("/{slug}", agentRolesHandler.Update)
 				r.Put("/{slug}/toggle", agentRolesHandler.Toggle)
@@ -248,8 +247,6 @@ func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpR
 			r.Delete("/agent-roles/{slug}/memories/{memoryId}", memoryHandler.DeleteMemory)
 
 			// Gateway Memories
-			r.Get("/gateway/memories", memoryHandler.ListGatewayMemories)
-			r.Get("/gateway/memories/stats", memoryHandler.GetGatewayStats)
 
 			// Tool ownership
 
@@ -423,7 +420,10 @@ func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpR
 }
 
 func (s *Server) setupFrontend(frontendFS fs.FS) {
-	fileServer := http.FileServer(http.FS(frontendFS))
+	// Gzip text assets: the main bundle is ~300KB raw, ~100KB gzipped, which
+	// is the difference on a phone over Tailscale. API/WS are left alone.
+	fileServer := chiMiddleware.Compress(5, "text/html", "text/css", "text/javascript",
+		"application/javascript", "application/json", "image/svg+xml")(http.FileServer(http.FS(frontendFS)))
 
 	// serveWithCache applies correct caching so updates are picked up reliably.
 	// The SPA shell (index.html) must never be cached — otherwise desktop

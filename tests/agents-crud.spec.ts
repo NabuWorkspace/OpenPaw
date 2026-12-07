@@ -115,7 +115,7 @@ test.describe.serial('Agent CRUD', () => {
     const UPDATED_DESC = 'Updated by Playwright';
 
     // Save button should be disabled — no changes yet
-    const saveBtn = page.getByRole('button', { name: /^save$/i });
+    const saveBtn = page.getByRole('button', { name: /^save( \(unsaved changes\))?$/i });
     await expect(saveBtn).toBeDisabled();
 
     // Change the description
@@ -141,7 +141,7 @@ test.describe.serial('Agent CRUD', () => {
     const descInputAfter = page.getByLabel('Description');
     await descInputAfter.clear();
     await descInputAfter.fill(AGENT_DESC);
-    await page.getByRole('button', { name: /^save$/i }).click();
+    await page.getByRole('button', { name: /^save( \(unsaved changes\))?$/i }).click();
   });
 
   // ---------------------------------------------------------------------------
@@ -152,9 +152,9 @@ test.describe.serial('Agent CRUD', () => {
     await gotoAgents(page);
 
     // The Toggle component renders as role="switch" with aria-label="Enable agent"
-    // Each agent card has one. We find the one nearest the E2E Test Agent text.
-    // Strategy: find the card containing the agent name, then locate the switch inside it.
-    const agentCard = page.locator('[class*="Card"], .overflow-hidden').filter({ hasText: AGENT_NAME }).first();
+    // Nearest ancestor of the agent name that holds a switch is that agent's card.
+    const agentCard = page.getByText(AGENT_NAME, { exact: true }).first()
+      .locator('xpath=ancestor::*[.//*[@role="switch"]][1]');
     await expect(agentCard).toBeVisible({ timeout: 10_000 });
 
     const toggle = agentCard.getByRole('switch', { name: /enable agent/i });

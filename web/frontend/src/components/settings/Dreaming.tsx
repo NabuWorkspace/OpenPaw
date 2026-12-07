@@ -138,7 +138,7 @@ export function Dreaming() {
           <div>
             <p className="text-sm font-medium text-text-1">Remember after every reply</p>
             <p className="text-xs text-text-3">
-              After each answer, the gateway reviews what was said and saves anything worth
+              After each answer, a background model reviews what was said and saves anything worth
               keeping to that agent's memory — immediately, rather than waiting for the next
               dream.
             </p>
@@ -223,7 +223,7 @@ export function Dreaming() {
         </div>
 
         <p className="text-xs text-text-3 mt-3">
-          Dreaming runs on the Gateway model, not each agent's own — it is summarising, not
+          Dreaming runs on the background model (Settings → Engines), not each agent's own — it is summarising, not
           working.
           {cfg.dreaming_next_run && enabled && (
             <> Next dream {new Date(cfg.dreaming_next_run).toLocaleString()}.</>

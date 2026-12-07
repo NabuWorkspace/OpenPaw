@@ -289,6 +289,14 @@ func (h *ChatHandler) DeleteThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, threadID := range threadIDs {
+		// Stop any engine turn still running here, or it keeps spending tokens
+		// and then fails to save into a thread that no longer exists.
+		if cancelVal, ok := h.threadCancels.LoadAndDelete(threadID); ok {
+			if cancel, ok := cancelVal.(context.CancelFunc); ok {
+				cancel()
+			}
+		}
+		h.agentManager.ClearStreamState(threadID)
 		archiveThreadCosts(h.db, threadID)
 		if _, err := h.db.Exec("DELETE FROM chat_message_reactions WHERE message_id IN (SELECT id FROM chat_messages WHERE thread_id = ?)", threadID); err != nil {
 			logger.Error("Failed to delete thread reactions: %v", err)
@@ -672,7 +680,11 @@ func (h *ChatHandler) PinThread(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()
 
-	provider := h.agentManager.Provider()
+	provider := h.agentManager.UtilityProvider() // never agy for one-shots
+	if provider == nil {
+		writeError(w, http.StatusServiceUnavailable, "summaries need the claude or codex CLI")
+		return
+	}
 	summary, usage, err := provider.RunOneShot(
 		ctx,
 		provider.ResolveModel(h.agentManager.GatewayModel, llm.ModelSonnet),
@@ -924,9 +936,13 @@ func (h *ChatHandler) compactThreadInternal(ctx context.Context, threadID string
 		)
 		compactCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
-		return h.agentManager.Provider().RunOneShot(
+		utility := h.agentManager.UtilityProvider() // never agy for one-shots
+		if utility == nil {
+			return "", nil, fmt.Errorf("compaction needs the claude or codex CLI")
+		}
+		return utility.RunOneShot(
 			compactCtx,
-			h.agentManager.Provider().ResolveModel(h.agentManager.GatewayModel, llm.ModelHaiku),
+			utility.ResolveModel(h.agentManager.GatewayModel, llm.ModelHaiku),
 			"", prompt,
 		)
 	})
@@ -1309,15 +1325,6 @@ func (h *ChatHandler) loadReactionsForMessage(messageID string) []models.Reactio
 		reactions = append(reactions, r)
 	}
 	return reactions
-}
-
-func (h *ChatHandler) isConfirmationEnabled() bool {
-	var val string
-	err := h.db.QueryRow("SELECT value FROM settings WHERE key = 'confirmation_enabled'").Scan(&val)
-	if err != nil {
-		return true // default: enabled
-	}
-	return val != "false"
 }
 
 func (h *ChatHandler) StopThread(w http.ResponseWriter, r *http.Request) {

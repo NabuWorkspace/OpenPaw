@@ -136,13 +136,6 @@ func (h *ChatHandler) beginAgentWork(threadID, agentSlug string) {
 	h.broadcastStatus(threadID, "thinking", "Thinking...")
 }
 
-// endAgentWork broadcasts the "message_saved" and "done" status sequence.
-// Used after saving a direct response (non-streaming) to signal the frontend.
-func (h *ChatHandler) endAgentWork(threadID string) {
-	h.broadcastStatus(threadID, "message_saved", "")
-	h.broadcastStatus(threadID, "done", "")
-}
-
 func (h *ChatHandler) handleAgentRouting(threadID, content, userID, agentRoleSlug string, isFirstMsg bool) {
 	// Create a cancellable parent context for the entire routing lifecycle
 	parentCtx, parentCancel := context.WithCancel(context.Background())

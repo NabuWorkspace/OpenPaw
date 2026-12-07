@@ -523,62 +523,6 @@ func (h *AgentRolesHandler) ListMemory(w http.ResponseWriter, r *http.Request) {
 
 // Gateway file endpoints
 
-func (h *AgentRolesHandler) GetGatewayFiles(w http.ResponseWriter, r *http.Request) {
-	files, err := agents.ReadGatewayFiles(h.dataDir)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to read gateway files: "+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, files)
-}
-
-func (h *AgentRolesHandler) GetGatewayFile(w http.ResponseWriter, r *http.Request) {
-	filename := chi.URLParam(r, "*")
-	if filename == "" {
-		writeError(w, http.StatusBadRequest, "filename is required")
-		return
-	}
-
-	content, err := agents.ReadGatewayFile(h.dataDir, filename)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "file not found: "+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"filename": filename, "content": content})
-}
-
-func (h *AgentRolesHandler) UpdateGatewayFile(w http.ResponseWriter, r *http.Request) {
-	filename := chi.URLParam(r, "*")
-	if filename == "" {
-		writeError(w, http.StatusBadRequest, "filename is required")
-		return
-	}
-
-	var req struct {
-		Content string `json:"content"`
-	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-
-	if err := agents.WriteGatewayFile(h.dataDir, filename, req.Content); err != nil {
-		writeError(w, http.StatusBadRequest, "failed to write file: "+err.Error())
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"filename": filename, "status": "saved"})
-}
-
-func (h *AgentRolesHandler) GetGatewayMemory(w http.ResponseWriter, r *http.Request) {
-	files, err := agents.ListGatewayMemoryFiles(h.dataDir)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list gateway memory files")
-		return
-	}
-	writeJSON(w, http.StatusOK, files)
-}
-
 // DescribeAvatar uses a vision model to analyze an avatar image and generate a visual description.
 const describeAvatarPrompt = "Describe this character's visual appearance in 2-3 sentences for use as a reference in AI image generation. Focus on species/form, colors, clothing, distinctive features, and art style. Be specific and concise."
 

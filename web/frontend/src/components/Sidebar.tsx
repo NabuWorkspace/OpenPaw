@@ -1,18 +1,13 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { NavLink, Link, useLocation } from "react-router";
+import { NavLink, useLocation } from "react-router";
 import {
   MessageSquare,
   Inbox as InboxIcon,
-  Wrench,
   Bot,
-  Sparkles,
-  KeyRound,
   LayoutDashboard,
   Clock,
   FileText,
   Settings,
-  Store,
-  Database,
   Heart,
   ListTodo,
   ChevronDown,
@@ -21,7 +16,6 @@ import {
   Plus,
   MoreHorizontal,
   Cpu,
-  Clapperboard,
   ImagePlus,
   Settings2,
   Trash2,
@@ -29,15 +23,14 @@ import {
   BookOpen,
   Loader2,
 } from "lucide-react";
-import { api, type Dashboard, type WSMessage } from "../lib/api";
+import { api, type WSMessage } from "../lib/api";
 import { workspaces, notificationsApi } from "../lib/api-helpers";
 import { useWebSocket } from "../lib/useWebSocket";
 import type { Workspace } from "../lib/types";
 import { startWindowDrag } from "../lib/tauri";
 import { Button } from "./Button";
-import { useOpenRouterBalance } from "../hooks/useOpenRouterBalance";
 import { useActiveChats } from "../hooks/useActiveChats";
-import { providerName } from "../lib/provider";
+import { useActiveEngineLabel } from "../lib/provider";
 import { useHotkeys } from "../contexts/hotkeys";
 import { navigationHotkeyLabel } from "../lib/app-navigation";
 
@@ -67,30 +60,22 @@ const navGroups: NavGroup[] = [
     items: [
       { to: "/chat", icon: MessageSquare, label: "Chats" },
       { to: "/inbox", icon: InboxIcon, label: "Inbox" },
-      { to: "/studio", icon: Clapperboard, label: "Studio" },
     ],
   },
 ];
 
 const knowledgeItems: NavItem[] = [
   { to: "/knowledge-base", icon: BookOpen, label: "Context" },
-  { to: "/databases", icon: Database, label: "Databases" },
   { to: "/todo-lists", icon: ListTodo, label: "Tasks" },
 ];
 
 const systemItems: NavItem[] = [
   { to: "/agents", icon: Bot, label: "Agents" },
-  { to: "/services", icon: Wrench, label: "Services" },
-  { to: "/skills", icon: Sparkles, label: "Skills" },
   { to: "/scheduler", icon: Clock, label: "Scheduler" },
   { to: "/heartbeat", icon: Heart, label: "Heartbeat" },
 ];
 
 const moreItems: NavItem[] = [
-  // Studio's generation keys. Under More rather than System because it is a
-  // credential page you visit once, not somewhere you work.
-  { to: "/library", icon: Store, label: "Templates" },
-  { to: "/secrets", icon: KeyRound, label: "Secrets" },
   { to: "/logs", icon: FileText, label: "Logs" },
   { to: "/settings", icon: Settings, label: "Settings" },
 ];
@@ -132,17 +117,12 @@ function useUnreadCount() {
 }
 
 function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
-  const location = useLocation();
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<Workspace[]>([]);
   const [active, setActive] = useState<Workspace | null>(null);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [uploading, setUploading] = useState(false);
-  const [genOpen, setGenOpen] = useState(false);
-  const [genPrompt, setGenPrompt] = useState("");
-  const [generating, setGenerating] = useState(false);
-  const [genError, setGenError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const ref = useRef<HTMLDivElement>(null);
@@ -173,21 +153,12 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
     return () => document.removeEventListener("mousedown", onClick);
   }, []);
 
-  // Terminal is global. Changing the active workspace while it is open must
-  // not tear down the renderer (and every live xterm canvas) just to re-scope
-  // the rest of the app. Other screens still reload immediately because their
-  // data is workspace-scoped.
+  // Workspace-scoped data everywhere, so a switch reloads the app.
   const switchTo = async (id: string) => {
     setOpen(false);
     if (active && id === active.id) return;
     try {
       await workspaces.setActive(id);
-      if (location.pathname === "/terminal") {
-        const next = list.find((ws) => ws.id === id) ?? null;
-        setActive(next);
-        window.dispatchEvent(new CustomEvent("openpaw:workspace-changed", { detail: next }));
-        return;
-      }
       window.location.reload();
     } catch {
       /* ignore */
@@ -200,14 +171,6 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
     try {
       const ws = await workspaces.create(name);
       await workspaces.setActive(ws.id);
-      if (location.pathname === "/terminal") {
-        setList((prev) => [...prev, ws]);
-        setActive(ws);
-        setCreating(false);
-        setNewName("");
-        window.dispatchEvent(new CustomEvent("openpaw:workspace-changed", { detail: ws }));
-        return;
-      }
       window.location.reload();
     } catch {
       /* ignore */
@@ -232,17 +195,11 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
   };
 
   const deleteWorkspace = async (ws: Workspace) => {
-    if (!window.confirm(`Delete workspace "${ws.name}"? Its chats, dashboards, context and tasks move to Default.`)) return;
+    if (!window.confirm(`Delete workspace "${ws.name}"? Its chats, context and tasks move to Default.`)) return;
     try {
       await workspaces.remove(ws.id);
       // If the active workspace was deleted the server switched to Default — reload to re-scope.
       if (active?.id === ws.id) {
-        if (location.pathname === "/terminal") {
-          setEditingId(null);
-          await load();
-          window.dispatchEvent(new CustomEvent("openpaw:workspace-changed"));
-          return;
-        }
         window.location.reload();
         return;
       }
@@ -264,22 +221,6 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
       /* ignore */
     } finally {
       setUploading(false);
-    }
-  };
-
-  const generateImage = async () => {
-    if (!active || !genPrompt.trim()) return;
-    setGenerating(true);
-    setGenError(null);
-    try {
-      await workspaces.generateImage(active.id, genPrompt.trim());
-      await load();
-      setGenOpen(false);
-      setGenPrompt("");
-    } catch (e) {
-      setGenError(e instanceof Error ? e.message : "Generation failed");
-    } finally {
-      setGenerating(false);
     }
   };
 
@@ -409,7 +350,7 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
               <div className="flex items-center px-1">
                 <button
                   role="menuitem"
-                  disabled={uploading || generating}
+                  disabled={uploading}
                   onClick={() => fileRef.current?.click()}
                   className="flex-1 flex items-center gap-2 px-2 py-1.5 rounded-md text-sm text-text-2 hover:bg-surface-2 hover:text-text-1 transition-colors cursor-pointer disabled:opacity-50"
                 >
@@ -418,45 +359,7 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
                     {uploading ? "Uploading…" : active.image_url ? "Change image" : "Add image"}
                   </span>
                 </button>
-                <button
-                  role="menuitem"
-                  title="Generate an image with AI"
-                  aria-label="Generate image with AI"
-                  disabled={uploading || generating}
-                  onClick={() => { setGenOpen((o) => !o); setGenError(null); }}
-                  className={`p-1.5 rounded-md transition-colors cursor-pointer disabled:opacity-50 ${genOpen ? "bg-accent-primary/15 text-accent-text" : "text-text-3 hover:bg-surface-2 hover:text-accent-text"}`}
-                >
-                  <Sparkles className="w-4 h-4" aria-hidden="true" />
-                </button>
               </div>
-              {genOpen && (
-                <div className="px-2 pt-1 pb-1.5 space-y-1.5">
-                  <textarea
-                    autoFocus
-                    value={genPrompt}
-                    onChange={(e) => setGenPrompt(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) generateImage();
-                      if (e.key === "Escape") setGenOpen(false);
-                    }}
-                    placeholder="Describe the workspace image…"
-                    rows={2}
-                    className="w-full resize-none rounded-md border border-border-1 bg-surface-0 text-text-1 px-2.5 py-1.5 text-sm placeholder:text-text-3/60 focus:border-accent-primary focus:ring-1 focus:ring-accent-primary outline-none"
-                  />
-                  {genError && (
-                    <p className="text-[11px] text-danger leading-snug">{genError}</p>
-                  )}
-                  <Button
-                    onClick={generateImage}
-                    disabled={!genPrompt.trim() || generating}
-                    icon={<Sparkles className="w-4 h-4" />}
-                    size="sm"
-                    className="w-full"
-                  >
-                    {generating ? "Generating…" : "Generate"}
-                  </Button>
-                </div>
-              )}
             </>
           )}
           <div className="my-1 border-t border-border-0" />
@@ -510,129 +413,6 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-function DashboardsNav({ collapsed }: { collapsed: boolean }) {
-  const { showBadges, enabled, modifier, bindings } = useHotkeys();
-  const [open, setOpen] = useState(false);
-  const [dashboards, setDashboards] = useState<Dashboard[]>([]);
-  const ref = useRef<HTMLDivElement>(null);
-  const location = useLocation();
-  const activeId = new URLSearchParams(location.search).get("id");
-  const activeDashboard =
-    location.pathname === "/dashboards"
-      ? dashboards.find((d) => d.id === activeId) ?? null
-      : null;
-
-  useEffect(() => {
-    function onClick(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    }
-    document.addEventListener("mousedown", onClick);
-    return () => document.removeEventListener("mousedown", onClick);
-  }, []);
-
-  const loadDashboards = async () => {
-    try {
-      const data = await api.get<Dashboard[]>("/dashboards");
-      setDashboards(Array.isArray(data) ? data : []);
-    } catch {
-      setDashboards([]);
-    }
-  };
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    loadDashboards();
-  }, []);
-
-  if (collapsed) {
-    return (
-      <NavLink
-        to="/dashboards"
-        title="Dashboards"
-        className={({ isActive }) =>
-          `flex items-center justify-center px-3 py-3 rounded-lg text-sm font-medium transition-all duration-150 ${
-            isActive
-              ? "bg-accent-primary/15 text-accent-text"
-              : "text-text-2 hover:text-text-1 hover:bg-surface-2"
-          }`
-        }
-      >
-        <LayoutDashboard className="flex-shrink-0 w-5 h-5" />
-      </NavLink>
-    );
-  }
-
-  return (
-    <div ref={ref} className="relative">
-      {/* Presented like the workspace switcher: one control showing the current
-          dashboard, opening a floating list — rather than an inline accordion
-          that pushed the rest of the nav down. */}
-      <button
-        type="button"
-        onClick={() => {
-          setOpen((o) => !o);
-          if (!open) loadDashboards();
-        }}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        title="Switch dashboard"
-        className="w-full flex items-center gap-3 rounded-lg border border-border-0 bg-surface-2 hover:bg-surface-3 transition-colors cursor-pointer px-2.5 py-2"
-      >
-        <LayoutDashboard className="flex-shrink-0 w-5 h-5 text-accent-text" aria-hidden="true" />
-        <span className="flex-1 min-w-0 text-left text-sm font-medium text-text-1 truncate">
-          {activeDashboard ? activeDashboard.name : "Dashboards"}
-        </span>
-        {showBadges && enabled && bindings.dashboards && (
-          <kbd className="rounded border border-border-1 bg-surface-0/60 px-1 py-0.5 text-[9px] font-medium leading-none text-text-3">
-            {navigationHotkeyLabel(modifier, bindings.dashboards)}
-          </kbd>
-        )}
-        <ChevronsUpDown className="w-4 h-4 text-text-3 flex-shrink-0" aria-hidden="true" />
-      </button>
-
-      {open && (
-        <div
-          className="absolute z-50 left-0 right-0 top-full mt-1 overflow-hidden rounded-lg border border-border-0 bg-surface-1/95 p-1 shadow-xl backdrop-blur-md"
-          role="menu"
-        >
-          <p className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-text-3">
-            Dashboards
-          </p>
-          <div className="max-h-72 overflow-y-auto overscroll-contain">
-            {dashboards.length === 0 ? (
-              <p className="px-2 py-2 text-xs text-text-3">No dashboards yet</p>
-            ) : (
-              dashboards.map((d) => {
-                const isActive =
-                  location.pathname === "/dashboards" && activeId === d.id;
-                return (
-                  <Link
-                    key={d.id}
-                    to={`/dashboards?id=${d.id}`}
-                    title={d.name}
-                    onClick={() => setOpen(false)}
-                    role="menuitem"
-                    className={`flex items-center gap-2 rounded-md px-2 py-2 text-sm truncate transition-colors ${
-                      isActive
-                        ? "bg-accent-muted text-accent-text"
-                        : "text-text-2 hover:text-text-1 hover:bg-surface-2"
-                    }`}
-                  >
-                    <span className="w-4 flex-shrink-0">
-                      {isActive && <Check className="w-3.5 h-3.5" aria-hidden="true" />}
-                    </span>
-                    <span className="truncate">{d.name}</span>
-                  </Link>
-                );
-              })
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 /**
  * A collapsible nav group ("Knowledge", "System", "More").
  *
@@ -677,7 +457,7 @@ function NavGroupNav({
             }
           >
             <item.icon className="flex-shrink-0 w-5 h-5" />
-            {!collapsed && <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks').replace('knowledge-base', 'context').replace('library', 'templates')} />}
+            {!collapsed && <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks').replace('knowledge-base', 'context')} />}
           </NavLink>
         ))}
       </div>
@@ -719,7 +499,7 @@ function NavGroupNav({
             >
               <item.icon className="flex-shrink-0 w-4 h-4" />
               <span>{item.label}</span>
-              <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks').replace('knowledge-base', 'context').replace('library', 'templates')} />
+              <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks').replace('knowledge-base', 'context')} />
             </NavLink>
           ))}
         </div>
@@ -734,7 +514,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({ collapsed }: SidebarProps) {
-  const balance = useOpenRouterBalance();
+  const engine = useActiveEngineLabel();
   const unread = useUnreadCount();
   const workingChats = useActiveChats().length;
   const [version, setVersion] = useState("");
@@ -763,7 +543,6 @@ export function Sidebar({ collapsed }: SidebarProps) {
       </div>
       <WorkspaceSwitcher collapsed={collapsed} />
       <nav data-tauri-drag-region className="op-sidebar-nav flex-1 px-2 pb-3 overflow-y-auto">
-        <DashboardsNav collapsed={collapsed} />
         {navGroups.map((group, gi) => (
           <div key={gi}>
             <div className="mx-3 my-2 border-b border-border-0" />
@@ -826,7 +605,7 @@ export function Sidebar({ collapsed }: SidebarProps) {
                     </span>
                   )}
                   {!collapsed && (
-                    <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks').replace('knowledge-base', 'context').replace('library', 'templates')} />
+                    <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks').replace('knowledge-base', 'context')} />
                   )}
                 </NavLink>
               ))}
@@ -845,7 +624,7 @@ export function Sidebar({ collapsed }: SidebarProps) {
           <div className="px-4 pb-4 pt-3">
             <p className="text-[11px] font-medium text-text-3 mb-1.5 flex items-center gap-1.5">
               <Brain className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
-              {providerName(balance)}
+              {engine}
             </p>
             <p className="text-[10px] text-text-3 mb-2" aria-hidden="true">
               &copy; OpenPaw{version ? ` - v${version}` : ""}

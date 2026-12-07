@@ -7,86 +7,6 @@ export interface User {
   created_at: string;
 }
 
-export interface ToolEndpointParam {
-  name: string;
-  type: string;
-  required: boolean;
-  description: string;
-}
-
-export interface ToolEndpoint {
-  method: string;
-  path: string;
-  description: string;
-  path_params?: ToolEndpointParam[];
-  query_params?: ToolEndpointParam[];
-  body?: Record<string, string>;
-  response?: Record<string, string>;
-}
-
-export interface ToolManifest {
-  id: string;
-  name: string;
-  description: string;
-  version: string;
-  health_check: string;
-  endpoints: ToolEndpoint[];
-  env?: { name: string; required: boolean; default?: string; description: string }[];
-}
-
-export interface Tool {
-  id: string;
-  name: string;
-  description: string;
-  status: string;
-  enabled: boolean;
-  port: number;
-  pid: number;
-  capabilities: string;
-  version: string;
-  last_run: string | null;
-  owner_agent_slug: string;
-  library_slug: string;
-  library_version: string;
-  source_hash: string;
-  binary_hash: string;
-  folder: string;
-  workspace_id?: string | null;
-  created_at: string;
-  updated_at: string;
-  manifest?: ToolManifest;
-}
-
-export interface LibraryTool {
-  slug: string;
-  name: string;
-  description: string;
-  version: string;
-  category: string;
-  icon: string;
-  tags: string[];
-  env?: string[];
-  installed: boolean;
-  installed_id?: string;
-}
-
-export interface ToolIntegrityInfo {
-  source_hash: string;
-  binary_hash: string;
-  verified: boolean;
-  files: { filename: string; hash: string; size: number }[];
-}
-
-export interface Secret {
-  id: string;
-  name: string;
-  description: string;
-  tool_id: string;
-  tool_name: string;
-  created_at: string;
-  updated_at: string;
-}
-
 export interface ChatThread {
   id: string;
   title: string;
@@ -187,52 +107,6 @@ export interface AgentRole {
   updated_at: string;
 }
 
-export interface LibraryAgent {
-  slug: string;
-  name: string;
-  description: string;
-  version: string;
-  category: string;
-  icon: string;
-  tags: string[];
-  model: string;
-  avatar_path: string;
-  installed: boolean;
-  installed_slug?: string;
-}
-
-export interface Skill {
-  name: string;
-  content?: string;
-  summary?: string;
-  description?: string;
-  allowed_tools?: string;
-  folder?: string;
-  workspace_id?: string;
-}
-
-/** One file inside a skill directory — SKILL.md, or anything bundled with it. */
-export interface SkillFile {
-  /** Relative to the skill directory: "SKILL.md", "scripts/deploy.sh". */
-  path: string;
-  size: number;
-  /** False for binaries and oversized files — listed, but not opened. */
-  editable: boolean;
-}
-
-export interface LibrarySkill {
-  slug: string;
-  name: string;
-  description: string;
-  version: string;
-  category: string;
-  icon: string;
-  tags: string[];
-  uses_tools: boolean;
-  required_tools?: string[];
-  installed: boolean;
-}
-
 export interface MemoryFile {
   name: string;
   size: number;
@@ -291,105 +165,6 @@ export interface ScheduleExecution {
   finished_at: string | null;
 }
 
-export interface DashboardLayout {
-  columns: number;
-  gap: 'sm' | 'md' | 'lg';
-}
-
-export interface DashboardWidgetConfig {
-  id: string;
-  type: string;
-  title: string;
-  position: { col: number; row: number; colSpan: number; rowSpan: number };
-  dataSource?: {
-    type: 'tool' | 'database' | 'static';
-    toolId?: string;
-    endpoint?: string;
-    databaseId?: string;
-    tableId?: string;
-    search?: string;
-    limit?: number;
-    method?: string;
-    refreshInterval?: number;
-    dataPath?: string;
-  };
-  data?: Record<string, unknown>;
-  config: Record<string, unknown>;
-}
-
-export interface Dashboard {
-  id: string;
-  name: string;
-  description: string;
-  layout: DashboardLayout;
-  widgets: DashboardWidgetConfig[];
-  dashboard_type: 'config' | 'custom';
-  owner_agent_slug: string;
-  bg_image: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export type UserDatabaseColumnType =
-  | 'text'
-  | 'long_text'
-  | 'number'
-  | 'checkbox'
-  | 'date'
-  | 'url'
-  | 'email'
-  | 'select';
-
-export interface UserDatabaseColumn {
-  id: string;
-  table_id: string;
-  name: string;
-  type: UserDatabaseColumnType;
-  options: { choices?: string[]; [key: string]: unknown };
-  sort_order: number;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface UserDatabaseTable {
-  id: string;
-  database_id: string;
-  name: string;
-  sort_order: number;
-  row_count: number;
-  columns: UserDatabaseColumn[];
-  created_at: string;
-  updated_at: string;
-}
-
-export interface UserDatabase {
-  id: string;
-  workspace_id: string;
-  name: string;
-  description: string;
-  table_count: number;
-  row_count: number;
-  tables?: UserDatabaseTable[];
-  created_at: string;
-  updated_at: string;
-}
-
-export interface UserDatabaseRow {
-  id: string;
-  table_id: string;
-  values: Record<string, unknown>;
-  sort_order: number;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface UserDatabaseRowPage {
-  rows: UserDatabaseRow[];
-  total: number;
-  limit: number;
-  offset: number;
-}
-
 export interface LogStats {
   total_cost_usd: number;
   total_tokens: number;
@@ -438,30 +213,6 @@ export interface WSMessage {
   };
 }
 
-export interface SystemInfo {
-  version: string;
-  go_version: string;
-  os: string;
-  arch: string;
-  uptime: string;
-  db_size: string;
-  tool_count: number;
-  secret_count: number;
-  schedule_count: number;
-  api_key_configured: boolean;
-  api_key_source: string;
-  lan_ip: string;
-  tailscale_ip: string;
-  port: number;
-  tailscale_enabled: boolean;
-  /** 'off' | 'tailscale' | 'lan' — how far the server opens itself up. */
-  remote_access?: string;
-  /** URL another device should open. Empty unless remote access is live. */
-  remote_url?: string;
-  remote_active?: boolean;
-  bind_address: string;
-}
-
 export interface DesignConfig {
   surface_0: string;
   surface_1: string;
@@ -483,38 +234,6 @@ export interface DesignConfig {
   font_family: string;
   font_scale: string;
   bg_image: string;
-}
-
-// Confirmation card types
-export interface ConfirmationCard {
-  __type: 'confirmation';
-  action: string;
-  action_label: string;
-  title: string;
-  description: string;
-  work_order_id: string;
-  message_id: string;
-  status: 'pending' | 'confirmed' | 'rejected';
-}
-
-export interface ToolSummaryCard {
-  __type: 'tool_summary';
-  tool_id: string;
-  tool_name: string;
-  port: number;
-  status: string;
-  healthy: boolean;
-  endpoints: { method: string; path: string; description: string }[];
-}
-
-export interface WidgetPayload {
-  type: string;
-  title?: string;
-  tool_id?: string;
-  tool_name?: string;
-  endpoint?: string;
-  data: Record<string, unknown>;
-  config?: Record<string, unknown>;
 }
 
 // Context types
@@ -595,26 +314,6 @@ export interface HeartbeatExecution {
   finished_at: string | null;
 }
 
-export interface SkillsShSkill {
-  id: string;
-  skill_id: string;
-  name: string;
-  installs: number;
-  source: string;
-  description?: string;
-  installed: boolean;
-}
-
-export interface SkillsShDetail {
-  skill_id: string;
-  name: string;
-  source: string;
-  description: string;
-  content: string;
-  body: string;
-  installed: boolean;
-}
-
 export interface HeartbeatConfig {
   heartbeat_enabled: string;
   heartbeat_interval_sec: string;
@@ -657,62 +356,6 @@ export interface HeartbeatExecutionPage {
   total: number;
 }
 
-export interface TerminalSession {
-  id: string;
-  title: string;
-  shell: string;
-  cols: number;
-  rows: number;
-  color: string;
-  workbench_id: string;
-  created_at: string;
-}
-
-export interface Workbench {
-  id: string;
-  name: string;
-  color: string;
-  sort_order: number;
-  created_at: string;
-}
-
-export interface Project {
-  id: string;
-  name: string;
-  color: string;
-  repos: ProjectRepo[];
-  created_at: string;
-}
-
-export interface ProjectRepo {
-  id: string;
-  project_id: string;
-  name: string;
-  folder_path: string;
-  command: string;
-  sort_order: number;
-}
-
-export type AgentTaskStatus = 'backlog' | 'doing' | 'blocked' | 'done';
-
-export interface AgentTask {
-  id: string;
-  agent_role_slug: string;
-  title: string;
-  description: string;
-  status: AgentTaskStatus;
-  sort_order: number;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface AgentTaskCounts {
-  backlog: number;
-  doing: number;
-  blocked: number;
-  done: number;
-}
-
 export interface SubAgentTask {
   subagent_id: string;
   agent_slug: string;
@@ -722,6 +365,8 @@ export interface SubAgentTask {
   result_preview?: string;
   cost_usd?: number;
   streaming_text?: string;
+  /** The teammate's reply as posted in the thread, once saved. */
+  message_id?: string;
 }
 
 export interface TodoList {
@@ -765,38 +410,6 @@ export interface TodoItem {
   created_at: string;
   updated_at: string;
   completed_at: string | null;
-}
-
-export interface MediaItem {
-  id: string;
-  thread_id: string;
-  message_id: string;
-  source: 'openrouter' | 'fal' | 'dalle' | 'tool' | 'upload';
-  source_model: string;
-  media_type: 'image' | 'audio' | 'video';
-  url: string;
-  filename: string;
-  mime_type: string;
-  width: number;
-  height: number;
-  size_bytes: number;
-  prompt: string;
-  metadata: string;
-  created_at: string;
-}
-
-export interface MediaListResponse {
-  items: MediaItem[];
-  total: number;
-}
-
-
-export interface UpdateCheckResponse {
-  current_version: string;
-  latest_version: string;
-  update_available: boolean;
-  install_method: string;
-  can_self_update: boolean;
 }
 
 export interface Workspace {
@@ -863,70 +476,3 @@ export interface PastedImage {
 
 // --- Studio ---
 
-export type StudioKind = 'image' | 'video' | 'audio';
-
-export interface StudioProvider {
-  name: string;
-  configured: boolean;
-  kinds: StudioKind[];
-}
-
-export interface StudioProvidersResponse {
-  providers: StudioProvider[];
-  supports: Record<StudioKind, boolean>;
-}
-
-export interface StudioModel {
-  id: string;
-  name: string;
-  provider: string;
-  kind: StudioKind;
-  description?: string;
-  sizes?: string[];
-  durations?: number[];
-  /** How many reference images this model uses. 0 hides the picker. */
-  max_ref_images?: number;
-}
-
-export interface StudioFolder {
-  id: string;
-  name: string;
-  count: number;
-  created_at: string;
-}
-
-/** A generated asset. Mirrors media.Record on the Go side. */
-export interface StudioAsset {
-  id: string;
-  media_type: StudioKind;
-  provider: string;
-  source_model: string;
-  prompt: string;
-  filename: string;
-  mime_type: string;
-  width: number;
-  height: number;
-  duration_ms: number;
-  size_bytes: number;
-  folder_id: string;
-  workspace_id: string;
-  thread_id: string;
-  created_at: string;
-  local_url: string;
-}
-
-/** The saved left-column state, restored by clicking an entry in Saved. */
-export interface StudioPreset {
-  id: string;
-  name: string;
-  provider: string;
-  media_type: StudioKind;
-  model: string;
-  prompt: string;
-  count: number;
-  size: string;
-  folder_id: string;
-  params: Record<string, unknown>;
-  created_at: string;
-  updated_at: string;
-}

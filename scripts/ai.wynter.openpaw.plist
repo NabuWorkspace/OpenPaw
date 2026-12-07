@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>ai.wynter.openpaw</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__HOME__/.local/bin/openpaw</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HOME</key>
+		<string>__HOME__</string>
+		<!-- claude/codex/agy all resolve here, so startup skips the login-shell PATH probe -->
+		<key>PATH</key>
+		<string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<key>OPENPAW_DATA_DIR</key>
+		<string>__HOME__/.openpaw</string>
+		<!-- loopback + tailnet IP only: reachable from enki's Caddy, never from café wifi -->
+		<key>OPENPAW_REMOTE_ACCESS</key>
+		<string>tailscale</string>
+		<key>OPENPAW_PORT</key>
+		<string>41295</string>
+	</dict>
+	<key>WorkingDirectory</key>
+	<string>__HOME__/.openpaw</string>
+	<key>KeepAlive</key>
+	<true/>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>StandardOutPath</key>
+	<string>__HOME__/.openpaw/logs/openpaw.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/.openpaw/logs/openpaw.log</string>
+</dict>
+</plist>

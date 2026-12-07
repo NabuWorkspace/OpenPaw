@@ -11,15 +11,6 @@ export function useAutocomplete() {
   const [contextIndex, setContextIndex] = useState(0);
   const contextAnchorRef = useRef<number | null>(null);
 
-  const [mediaOpen, setMediaOpen] = useState(false);
-  const [mediaFilter, setMediaFilter] = useState('');
-  const [mediaIndex, setMediaIndex] = useState(0);
-  const mediaAnchorRef = useRef<number | null>(null);
-
-  const [toolOpen, setToolOpen] = useState(false);
-  const [toolFilter, setToolFilter] = useState('');
-  const [toolIndex, setToolIndex] = useState(0);
-  const toolAnchorRef = useRef<number | null>(null);
 
   return {
     mentionOpen, setMentionOpen,
@@ -30,13 +21,5 @@ export function useAutocomplete() {
     contextFilter, setContextFilter,
     contextIndex, setContextIndex,
     contextAnchorRef,
-    mediaOpen, setMediaOpen,
-    mediaFilter, setMediaFilter,
-    mediaIndex, setMediaIndex,
-    mediaAnchorRef,
-    toolOpen, setToolOpen,
-    toolFilter, setToolFilter,
-    toolIndex, setToolIndex,
-    toolAnchorRef,
   };
 }

@@ -100,8 +100,9 @@ func (p *AgyProvider) RunAgentLoop(ctx context.Context, cfg llm.AgentConfig, use
 	if cfg.Session != nil && p.store != nil {
 		resumeID = p.store.GetProviderSession(cfg.Session.ThreadID, cfg.Session.AgentSlug, p.Name())
 	}
+	cfg, toolsUsed := trackToolUse(cfg)
 	result, sessionID, err := p.runOnce(ctx, cfg, userMessage, resumeID)
-	if err != nil && resumeID != "" && ctx.Err() == nil {
+	if err != nil && resumeID != "" && ctx.Err() == nil && !toolsUsed.Load() {
 		logger.Warn("agy resume failed (%v) — retrying with a fresh session", err)
 		p.store.DeleteProviderSession(cfg.Session.ThreadID, cfg.Session.AgentSlug, p.Name())
 		result, sessionID, err = p.runOnce(ctx, cfg, userMessage, "")

@@ -28,7 +28,7 @@ test.describe('Authentication', () => {
     await page.goto('/login');
     await page.waitForLoadState('networkidle');
     await expect(page.getByText('OpenPaw', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('Sign in to your dashboard')).toBeVisible();
+    await expect(page.getByText('Sign in to your staff')).toBeVisible();
     await expect(page.getByLabel('Username')).toBeVisible();
     await expect(page.getByLabel('Password')).toBeVisible();
     await expect(page.getByRole('button', { name: /sign in/i })).toBeVisible();
@@ -112,7 +112,7 @@ test.describe('Password change', () => {
 
     // --- Step 1: Change to tempPassword ---
     await page.getByLabel('Current Password').fill(TEST_USER.password);
-    await page.getByLabel('New Password').fill(tempPassword);
+    await page.getByLabel('New Password', { exact: true }).fill(tempPassword);
     await page.getByLabel('Confirm New Password').fill(tempPassword);
     await page.getByRole('button', { name: 'Update Password' }).click();
 
@@ -122,7 +122,7 @@ test.describe('Password change', () => {
     // --- Step 2: Revert back to original password ---
     // The form fields are cleared on success, so fill them again
     await page.getByLabel('Current Password').fill(tempPassword);
-    await page.getByLabel('New Password').fill(TEST_USER.password);
+    await page.getByLabel('New Password', { exact: true }).fill(TEST_USER.password);
     await page.getByLabel('Confirm New Password').fill(TEST_USER.password);
     await page.getByRole('button', { name: 'Update Password' }).click();
 
@@ -143,7 +143,7 @@ test.describe('Password change', () => {
     await expect(updateBtn).toBeDisabled();
 
     // Fill New Password as well — still disabled (Confirm is empty)
-    await page.getByLabel('New Password').fill('Newpass5678');
+    await page.getByLabel('New Password', { exact: true }).fill('Newpass5678');
     await expect(updateBtn).toBeDisabled();
 
     // Fill Confirm New Password — button should now be enabled
@@ -151,7 +151,7 @@ test.describe('Password change', () => {
     await expect(updateBtn).toBeEnabled();
 
     // Clear one field — button goes disabled again
-    await page.getByLabel('New Password').clear();
+    await page.getByLabel('New Password', { exact: true }).clear();
     await expect(updateBtn).toBeDisabled();
   });
 });

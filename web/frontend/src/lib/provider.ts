@@ -1,17 +1,62 @@
-import type { BalanceData } from '../hooks/useOpenRouterBalance';
+import { useEffect, useState } from 'react';
+import { api } from './api';
 
-// Context window for CLI subscription providers (Claude Code / Codex).
-// These run on the local CLI (OpenAI/Claude) with a 1,000,000-token window.
+// Engines are local CLIs only. Order here is the order shown everywhere.
+export const ENGINES = ['claude-code', 'codex', 'agy'] as const;
+
+const LABELS: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  agy: 'Antigravity',
+};
+
+export function engineLabel(name: string): string {
+  return LABELS[name] ?? name;
+}
+
+// Context window for CLI engines.
 export const CLI_CONTEXT_LIMIT = 1_000_000;
 
-// Human-readable provider name, consistent across header, sidebar, and usage bar.
-// `balance.subscription === true` means a local CLI provider (no per-token billing);
-// otherwise the active provider is OpenRouter.
-export function providerName(balance: BalanceData): string {
-  if (balance.subscription) {
-    if (balance.provider === 'codex') return 'Codex';
-    if (balance.provider === 'claude-code') return 'Claude Code';
-    return balance.provider ?? 'CLI';
-  }
-  return 'OpenRouter';
+export interface EngineStatus {
+  available?: boolean;
+  configured?: boolean;
+}
+
+export interface EngineInfo {
+  active: string;
+  providers: Record<string, EngineStatus>;
+}
+
+export function engineReady(s: EngineStatus | undefined): boolean {
+  return Boolean(s?.available ?? s?.configured);
+}
+
+export function fetchEngineInfo(): Promise<EngineInfo> {
+  return api.get<EngineInfo>('/settings/llm-provider');
+}
+
+/** Label of the app's default engine, or "" until loaded. */
+export function useActiveEngineLabel(): string {
+  const [label, setLabel] = useState('');
+  useEffect(() => {
+    fetchEngineInfo().then(d => setLabel(engineLabel(d.active))).catch(() => {});
+  }, []);
+  return label;
+}
+
+export interface EngineModel {
+  id: string;
+  name: string;
+}
+
+/** Known models for one engine ("" = the app default engine). Suggestions only. */
+export function useEngineModels(provider: string): EngineModel[] {
+  const [models, setModels] = useState<EngineModel[]>([]);
+  useEffect(() => {
+    const q = provider ? `?provider=${encodeURIComponent(provider)}` : '';
+    api.get<EngineModel[]>(`/settings/available-models${q}`)
+      .then(list => setModels(Array.isArray(list) ? list : []))
+      .catch(() => setModels([]));
+  }, [provider]);
+  return models;
 }

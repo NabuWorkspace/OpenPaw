@@ -12,7 +12,7 @@ import { AlertTriangle } from 'lucide-react';
 import { Modal } from './Modal';
 import { Button } from './Button';
 
-export interface ConfirmDialogProps {
+interface ConfirmDialogProps {
   open: boolean;
   title: string;
   /** The consequence, in plain language. Say what is lost and whether it returns. */

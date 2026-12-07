@@ -11,7 +11,7 @@
 
 import { createContext, useContext, useEffect } from 'react';
 
-export type DockKey = 'automation' | 'terminals' | 'chats';
+export type DockKey = 'automation' | 'chats';
 
 export const DockContext = createContext<(key: DockKey, count: number) => void>(() => {});
 

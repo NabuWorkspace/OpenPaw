@@ -1,15 +1,9 @@
 /**
  * EngineModels — a model choice per engine.
  *
- * A model id only means something to the engine it came from
- * ("anthropic/claude-sonnet-5" vs "sonnet" vs "gpt-5.5"), so one shared setting
- * could not survive a provider switch. Each engine stores its own pair, and
- * switching engines — here or from the composer — swaps to that engine's
- * models.
- *
- * The custom field exists because the CLI providers ship no discoverable model
- * list: the Codex binary has no "list models" command, so anything newer than
- * the curated tiers has to be typeable rather than waiting on a release here.
+ * A model id only means something to the engine it came from ("sonnet" vs
+ * "gpt-5.5"), so each engine stores its own pair. The field is free text with
+ * suggestions because the CLIs don't all ship a discoverable model list.
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -18,31 +12,14 @@ import { Card } from '../Card';
 import { Button } from '../Button';
 import { api } from '../../lib/api';
 import { useToast } from '../Toast';
-
-interface ProviderStatus {
-  configured?: boolean;
-  available?: boolean;
-}
-
-const LABELS: Record<string, string> = {
-  openrouter: 'OpenRouter',
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-};
-
-const ORDER = ['openrouter', 'claude-code', 'codex'];
-
-function usable(name: string, s: ProviderStatus | undefined): boolean {
-  if (!s) return false;
-  return name === 'openrouter' ? Boolean(s.configured) : Boolean(s.available ?? s.configured);
-}
+import { ENGINES, engineLabel, engineReady, fetchEngineInfo, type EngineStatus } from '../../lib/provider';
 
 export function EngineModels() {
   const { toast } = useToast();
 
-  const [active, setActive] = useState('openrouter');
-  const [statuses, setStatuses] = useState<Record<string, ProviderStatus>>({});
-  const [selected, setSelected] = useState('openrouter');
+  const [active, setActive] = useState('');
+  const [statuses, setStatuses] = useState<Record<string, EngineStatus>>({});
+  const [selected, setSelected] = useState('');
 
   const [models, setModels] = useState<{ id: string; name: string }[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -52,8 +29,7 @@ export function EngineModels() {
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
-    api
-      .get<{ active: string; providers: Record<string, ProviderStatus> }>('/settings/llm-provider')
+    fetchEngineInfo()
       .then(d => {
         setActive(d.active);
         setStatuses(d.providers ?? {});
@@ -86,7 +62,7 @@ export function EngineModels() {
   }, []);
 
   useEffect(() => {
-    loadFor(selected);
+    if (selected) loadFor(selected);
   }, [selected, loadFor]);
 
   const save = async () => {
@@ -99,7 +75,7 @@ export function EngineModels() {
       });
       setSaved(true);
       setTimeout(() => setSaved(false), 1800);
-      toast('success', `Saved for ${LABELS[selected] ?? selected}`);
+      toast('success', `Saved for ${engineLabel(selected)}`);
     } catch (err) {
       toast('error', err instanceof Error ? err.message : 'Could not save');
     } finally {
@@ -107,7 +83,7 @@ export function EngineModels() {
     }
   };
 
-  const names = ORDER.filter(n => n in statuses);
+  const names = ENGINES.filter(n => n in statuses);
 
   const field = (
     id: string,
@@ -162,19 +138,19 @@ export function EngineModels() {
       >
         {names.map(name => {
           const isSel = selected === name;
-          const ok = usable(name, statuses[name]);
+          const ok = engineReady(statuses[name]);
           return (
             <button
               key={name}
               role="radio"
               aria-checked={isSel}
               onClick={() => setSelected(name)}
-              title={ok ? undefined : `${LABELS[name] ?? name} is not installed or not logged in`}
+              title={ok ? undefined : `${engineLabel(name)} is not installed or not logged in`}
               className={`flex-1 flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                 isSel ? 'bg-accent-primary/15 text-accent-text' : 'text-text-2 hover:text-text-1 hover:bg-surface-3'
               } ${ok ? '' : 'opacity-50'}`}
             >
-              {LABELS[name] ?? name}
+              {engineLabel(name)}
               {name === active && (
                 <span className="text-[9px] uppercase tracking-wide text-text-3">in use</span>
               )}
@@ -183,9 +159,9 @@ export function EngineModels() {
         })}
       </div>
 
-      {!usable(selected, statuses[selected]) && (
+      {!engineReady(statuses[selected]) && (
         <p className="rounded-lg border border-border-0 bg-surface-2 px-3 py-2 mb-4 text-[11px] text-text-2 leading-relaxed">
-          {LABELS[selected] ?? selected} is not available right now. You can still set its models —
+          {engineLabel(selected)} is not available right now. You can still set its models —
           they apply once it is installed and logged in.
         </p>
       )}
@@ -193,15 +169,15 @@ export function EngineModels() {
       <div className="space-y-4 max-w-md">
         {field(
           'engine-gateway-model',
-          'Gateway model',
-          'Routes every message and writes summaries. Runs constantly, so a cheaper model pays off — but too weak a model routes badly.',
+          'Background model',
+          'Summaries, memory capture, compaction and dreaming. Runs often, so a fast model pays off.',
           gateway,
           setGateway,
         )}
         {field(
           'engine-builder-model',
-          'Builder model',
-          'Does the actual work: writing code, running services, long tasks. Worth the strongest model you are willing to pay for.',
+          'Helper model',
+          'One-off helpers such as enhancing a task description. Agents use their own model, or the engine default.',
           builder,
           setBuilder,
         )}
@@ -220,7 +196,7 @@ export function EngineModels() {
             )
           }
         >
-          {saved ? 'Saved' : `Save for ${LABELS[selected] ?? selected}`}
+          {saved ? 'Saved' : `Save for ${engineLabel(selected)}`}
         </Button>
       </div>
     </Card>

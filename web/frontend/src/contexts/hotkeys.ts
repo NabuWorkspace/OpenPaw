@@ -15,7 +15,7 @@ export interface HotkeysValue extends HotkeySettings {
   runNewChat: () => void;
 }
 
-export const defaultHotkeySettings: HotkeySettings = {
+const defaultHotkeySettings: HotkeySettings = {
   enabled: true,
   modifier: 'ctrl',
   showBadges: false,

@@ -7,13 +7,6 @@ export const TEST_USER = {
   password: 'Testpass1234',
 };
 
-export function resetDatabase() {
-  const dbPath = path.resolve('data/openpaw.db');
-  for (const ext of ['', '-wal', '-shm']) {
-    try { fs.unlinkSync(dbPath + ext); } catch { /* ignore */ }
-  }
-}
-
 export async function runSetupWizard(page: Page) {
   await page.goto('/setup');
 
@@ -30,15 +23,12 @@ export async function runSetupWizard(page: Page) {
   await page.getByLabel('Confirm Password').fill(TEST_USER.password);
   await page.getByRole('button', { name: /continue/i }).click();
 
-  // Step 2: API Key — just continue with defaults
-  await expect(page.getByText(/step 3/i)).toBeVisible({ timeout: 5_000 });
+  // Step 2: Pick an Engine — keep the detected default
+  await expect(page.getByText(/step 3 of 4/i)).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByRole('radiogroup', { name: 'Default engine' }).or(page.getByText(/no engine cli found/i))).toBeVisible({ timeout: 10_000 });
   await page.getByRole('button', { name: /continue/i }).click();
 
-  // Step 3: Configure Server — continue with the isolated test server defaults
-  await expect(page.getByLabel('Bind Address')).toBeVisible({ timeout: 5_000 });
-  await page.getByRole('button', { name: /continue/i }).click();
-
-  // Step 4: Personalize the default agent
+  // Step 3: Meet your chief of staff
   await expect(page.getByLabel('Agent Name')).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: /complete setup/i }).click();
 

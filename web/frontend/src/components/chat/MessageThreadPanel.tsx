@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ArrowUp, CornerDownRight, Loader2, MessageSquare, OctagonX, Square, UserRound, X } from 'lucide-react';
-import { api, type AgentRole, type ChatMessage, type ChatThread } from '../../lib/api';
+import { api, type AgentRole, type ChatMessage, type ChatThread, type WSMessage } from '../../lib/api';
+import { useWebSocket } from '../../lib/useWebSocket';
 import { MessageBubble } from './MessageBubbles';
 import { mentionComponents } from './MentionSystem';
 import { resolveMessageRole } from '../../lib/chatUtils';
@@ -32,7 +33,6 @@ function sameMessages(current: ChatMessage[], next: ChatMessage[]): boolean {
     return message.id === candidate.id
       && message.content === candidate.content
       && message.stopped === candidate.stopped
-      && message.widget_data === candidate.widget_data
       && message.image_url === candidate.image_url
       && JSON.stringify(message.tool_calls) === JSON.stringify(candidate.tool_calls)
       && JSON.stringify(message.reactions) === JSON.stringify(candidate.reactions);
@@ -50,7 +50,7 @@ function ThreadOriginalMessage({
 }) {
   const isUser = message.role === 'user';
   const role = resolveMessageRole(roles, message.agent_role_slug);
-  const author = isUser ? 'You' : role?.name || 'Gateway';
+  const author = isUser ? 'You' : role?.name || 'Assistant';
   const { text, images } = isUser
     ? splitPastedImages(message.content)
     : { text: message.content, images: [] };
@@ -135,7 +135,7 @@ function ThreadOriginalMessage({
 }
 
 /**
- * A focused message thread deliberately owns its composer and polling state.
+ * A focused message thread deliberately owns its composer and reply state.
  * That separation is more than a UI detail: typing or waiting here can never
  * overwrite the parent chat's draft/stream, and the backend gives this child
  * chat its own context window.
@@ -161,6 +161,7 @@ export function MessageThreadPanel({
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const pollRef = useRef<number | null>(null);
+  const watchRef = useRef<ChatThread | null>(null);
   const mountedRef = useRef(true);
   const initialLoadRef = useRef(true);
   const stickToBottomRef = useRef(false);
@@ -198,36 +199,75 @@ export function MessageThreadPanel({
     return safe;
   }, [publishReplyCount, storeReplies]);
 
+  // One status + transcript read. Used as the polling tick when the socket is
+  // down, and as a catch-up when the socket reports this thread finished.
+  const refreshWorking = useCallback(async (activeThread: ChatThread, ticks = 0) => {
+    try {
+      const [status, next] = await Promise.all([
+        api.get<{ active: boolean }>(`/chat/threads/${activeThread.id}/status`),
+        api.get<ChatMessage[]>(`/chat/threads/${activeThread.id}/messages`),
+      ]);
+      if (!mountedRef.current) return;
+      const safe = Array.isArray(next) ? next : [];
+      storeReplies(safe);
+      publishReplyCount(safe, activeThread);
+      const latest = safe[safe.length - 1];
+      // Require an assistant reply before treating an initially-idle status
+      // as completion; routing starts in a goroutine just after the POST.
+      if ((!status.active && latest?.role === 'assistant') || ticks > 300) {
+        watchRef.current = null;
+        setWorking(false);
+        stopPolling();
+      }
+    } catch {
+      if (ticks > 5) {
+        watchRef.current = null;
+        setWorking(false);
+        stopPolling();
+      }
+    }
+  }, [publishReplyCount, stopPolling, storeReplies]);
+
+  const startInterval = useCallback((activeThread: ChatThread) => {
+    stopPolling();
+    let ticks = 0;
+    pollRef.current = window.setInterval(() => {
+      ticks += 1;
+      void refreshWorking(activeThread, ticks);
+    }, POLL_INTERVAL_MS);
+  }, [refreshWorking, stopPolling]);
+
+  // While the websocket is up, completion arrives as events and nothing polls.
+  const handleWs = useCallback((msg: WSMessage) => {
+    const watched = watchRef.current;
+    if (!watched) return;
+    if (msg.type === 'message_thread_updated' && msg.payload.child_thread_id === watched.id) {
+      void loadReplies(watched);
+    } else if (msg.type === 'agent_completed' && msg.payload.thread_id === watched.id) {
+      void refreshWorking(watched);
+    }
+  }, [loadReplies, refreshWorking]);
+  const { connected } = useWebSocket({ onMessage: handleWs });
+  const connectedRef = useRef(connected);
+
+  useEffect(() => {
+    connectedRef.current = connected;
+    const watched = watchRef.current;
+    if (!watched) return;
+    if (connected) {
+      stopPolling();
+      void refreshWorking(watched);
+    } else if (pollRef.current === null) {
+      startInterval(watched);
+    }
+  }, [connected, refreshWorking, startInterval, stopPolling]);
+
   const startPolling = useCallback((activeThread: ChatThread) => {
     stopPolling();
     setWorking(true);
-    let ticks = 0;
-    pollRef.current = window.setInterval(async () => {
-      ticks += 1;
-      try {
-        const [status, next] = await Promise.all([
-          api.get<{ active: boolean }>(`/chat/threads/${activeThread.id}/status`),
-          api.get<ChatMessage[]>(`/chat/threads/${activeThread.id}/messages`),
-        ]);
-        if (!mountedRef.current) return;
-        const safe = Array.isArray(next) ? next : [];
-        storeReplies(safe);
-        publishReplyCount(safe, activeThread);
-        const latest = safe[safe.length - 1];
-        // Require an assistant reply before treating an initially-idle status
-        // as completion; routing starts in a goroutine just after the POST.
-        if ((!status.active && latest?.role === 'assistant') || ticks > 300) {
-          setWorking(false);
-          stopPolling();
-        }
-      } catch {
-        if (ticks > 5) {
-          setWorking(false);
-          stopPolling();
-        }
-      }
-    }, POLL_INTERVAL_MS);
-  }, [publishReplyCount, stopPolling, storeReplies]);
+    watchRef.current = activeThread;
+    if (!connectedRef.current) startInterval(activeThread);
+  }, [startInterval, stopPolling]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -263,6 +303,7 @@ export function MessageThreadPanel({
     requestAnimationFrame(() => textareaRef.current?.focus());
     return () => {
       mountedRef.current = false;
+      watchRef.current = null;
       stopPolling();
     };
   }, [loadReplies, onError, publishReplyCount, rootMessage.id, startPolling, stopPolling]);
@@ -344,6 +385,7 @@ export function MessageThreadPanel({
     if (!thread) return;
     try {
       await api.post(`/chat/threads/${thread.id}/stop`);
+      watchRef.current = null;
       setWorking(false);
       stopPolling();
       await loadReplies(thread);
@@ -432,7 +474,6 @@ export function MessageThreadPanel({
                 key={message.id}
                 message={message}
                 roles={roles}
-                onRefresh={() => thread && void loadReplies(thread)}
                 onReact={react}
               />
             ))}

@@ -27,7 +27,7 @@ type PaletteItem =
 
 const settingsLinks: PaletteItem[] = [
   ['keyboard', 'Keyboard shortcuts', 'Change the super key, bindings, and badges'],
-  ['models', 'AI Models', 'Configure language and media models'],
+  ['engines', 'Engines', 'Default engine, models and agent limits'],
   ['design', 'Design', 'Theme, appearance, and background'],
   ['notifications', 'Notifications', 'Sounds and browser notifications'],
 ].map(([tab, label, description]) => ({
@@ -192,7 +192,7 @@ export function CommandPalette() {
     if (insert) {
       const target = insertionTargetRef.current;
       if (!target) {
-        toast('error', 'Focus a chat, terminal, or editor before opening the palette');
+        toast('error', 'Focus a chat or editor before opening the palette');
         return;
       }
       close();

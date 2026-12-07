@@ -129,7 +129,7 @@ func claudeWorkspaceSettings(cfg llm.AgentConfig, home string) string {
 			"filesystem": map[string]interface{}{
 				"denyRead":   protected,
 				"allowRead":  append(roots, tempDirs()...),
-				"allowWrite": cfg.ExtraDirs,
+				"allowWrite": append([]string{}, cfg.ExtraDirs...), // never null: the CLI rejects it
 			},
 			// Keep agent builds and package installs working; the requested
 			// boundary here is filesystem scope, not network policy.
@@ -235,8 +235,9 @@ func (p *ClaudeProvider) RunAgentLoop(ctx context.Context, cfg llm.AgentConfig, 
 		resumeID = p.store.GetProviderSession(cfg.Session.ThreadID, cfg.Session.AgentSlug, p.Name())
 	}
 
+	cfg, toolsUsed := trackToolUse(cfg)
 	result, sessionID, err := p.runOnce(ctx, cfg, userMessage, resumeID)
-	if err != nil && resumeID != "" && ctx.Err() == nil {
+	if err != nil && resumeID != "" && ctx.Err() == nil && !toolsUsed.Load() {
 		// Resume failed (session expired/evicted) — fall back to a fresh
 		// session with full history replay, which is lossless.
 		logger.Warn("claude-code resume failed (%v) — retrying with fresh session", err)
@@ -334,6 +335,11 @@ func (p *ClaudeProvider) runOnce(ctx context.Context, cfg llm.AgentConfig, userM
 	}
 
 	cmd := exec.CommandContext(ctx, p.binName, args...)
+	// OpenPaw's tool set is small: load it up front instead of spending a
+	// model round-trip on ToolSearch before every delegate/build call.
+	cmd.Env = append(os.Environ(), "ENABLE_TOOL_SEARCH=false",
+		// A teammate turn inside delegate_task can run for minutes.
+		"MCP_TOOL_TIMEOUT=900000")
 	if dir := p.resolveWorkDir(cfg.WorkspaceDir, cfg.WorkDir); dir != "" {
 		cmd.Dir = dir
 	}
@@ -475,7 +481,7 @@ func (p *ClaudeProvider) runOnce(ctx context.Context, cfg llm.AgentConfig, userM
 			result.StopReason = "max_turns"
 		default:
 			if finalRes.IsError {
-				return result, sessionID, fmt.Errorf("claude-code error: %s", firstNonEmpty(finalRes.Result, finalRes.Subtype))
+				return result, sessionID, fmt.Errorf("claude-code error: %s", firstNonEmpty(finalRes.Result, strings.Join(finalRes.Errors, "; "), finalRes.Subtype))
 			}
 		}
 	}
@@ -506,13 +512,16 @@ func (p *ClaudeProvider) RunOneShot(ctx context.Context, model, system, prompt s
 	}
 	defer func() { <-p.sem }()
 
-	args := []string{"-p", "--output-format", "json", "--strict-mcp-config",
+	// Text in, text out: no built-in tools and a neutral cwd, so a one-shot can
+	// never edit files (it once wrote SOUL.md into the repo it was launched from).
+	args := []string{"-p", "--output-format", "json", "--strict-mcp-config", "--tools", "",
 		"--model", llm.TierForModel(model, "")}
 	if system != "" {
 		args = append(args, "--system-prompt", system)
 	}
 
 	cmd := exec.CommandContext(ctx, p.binName, args...)
+	cmd.Dir = os.TempDir()
 
 	var finalRes *claudeLine
 	_, runErr := runJSONL(cmd, prompt, func(line []byte) {
@@ -549,6 +558,7 @@ type claudeLine struct {
 	Message   json.RawMessage `json:"message"`
 	Result    string          `json:"result"`
 	IsError   bool            `json:"is_error"`
+	Errors    []string        `json:"errors"`
 	NumTurns  int             `json:"num_turns"`
 	Usage     *claudeUsage    `json:"usage"`
 	// MCPServers appears on the init line: the CLI's own verdict on every MCP

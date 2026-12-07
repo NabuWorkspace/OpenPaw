@@ -15,39 +15,18 @@ type FunctionDef struct {
 	Parameters  json.RawMessage `json:"parameters"`
 }
 
-func BuildCallToolDef() ToolDef {
-	params, _ := json.Marshal(map[string]interface{}{
-		"type": "object",
-		"properties": map[string]interface{}{
-			"tool_id":  map[string]interface{}{"type": "string", "description": "The service's ID (from the AVAILABLE SERVICES section)"},
-			"endpoint": map[string]interface{}{"type": "string", "description": "The endpoint path to call (e.g. /weather/London)"},
-			"method":   map[string]interface{}{"type": "string", "description": "HTTP method: GET or POST (default GET)", "enum": []string{"GET", "POST"}},
-			"payload":  map[string]interface{}{"type": "string", "description": "JSON request body for POST requests"},
-		},
-		"required": []string{"tool_id", "endpoint"},
-	})
-	return ToolDef{
-		Type: "function",
-		Function: FunctionDef{
-			Name:        "call_tool",
-			Description: "Call one of the user's custom services by making an HTTP request to it. Use this when the user asks you to do something that one of the available services can handle.",
-			Parameters:  params,
-		},
-	}
-}
-
 func BuildDelegateTaskDef() ToolDef {
 	params, _ := json.Marshal(map[string]interface{}{
 		"type": "object",
 		"properties": map[string]interface{}{
 			"tasks": map[string]interface{}{
 				"type":        "array",
-				"description": "Array of tasks to delegate to specialist agents. Each task runs in parallel.",
+				"description": "One entry per teammate to bring in. They work in parallel.",
 				"items": map[string]interface{}{
 					"type": "object",
 					"properties": map[string]interface{}{
-						"agent_slug": map[string]interface{}{"type": "string", "description": "The slug of the agent to delegate to (from the DELEGATION section)"},
-						"task":       map[string]interface{}{"type": "string", "description": "A clear, specific description of the task for the sub-agent to complete"},
+						"agent_slug": map[string]interface{}{"type": "string", "description": "Teammate slug (from YOUR TEAM)"},
+						"task":       map[string]interface{}{"type": "string", "description": "The ask: what you need back from this teammate and in what shape"},
 					},
 					"required": []string{"agent_slug", "task"},
 				},
@@ -60,34 +39,10 @@ func BuildDelegateTaskDef() ToolDef {
 		Type: "function",
 		Function: FunctionDef{
 			Name:        "delegate_task",
-			Description: "Delegate tasks to specialist agents who work in parallel. Use when multiple independent subtasks would benefit from specialist expertise or parallel execution. Each agent receives only the task description (no conversation history) and returns its findings.",
+			Description: "Bring teammates into this chat. Each one sees the recent conversation, works in parallel, and posts its reply in the chat under its own name; you get their replies back to synthesize.",
 			Parameters:  params,
 		},
 	}
-}
-
-func BuildToolDefs(names []string) []ToolDef {
-	allowed := make(map[string]bool, len(names))
-	for _, n := range names {
-		allowed[n] = true
-	}
-
-	var tools []ToolDef
-	for name, schema := range toolSchemas {
-		if !allowed[name] {
-			continue
-		}
-		params, _ := json.Marshal(schema.InputSchema)
-		tools = append(tools, ToolDef{
-			Type: "function",
-			Function: FunctionDef{
-				Name:        name,
-				Description: schema.Description,
-				Parameters:  params,
-			},
-		})
-	}
-	return tools
 }
 
 type toolSchema struct {

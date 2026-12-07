@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -e
 
-REPO="WynterJones/OpenPaw"
+REPO="NabuWorkspace/OpenPaw"
 INSTALL_DIR="/usr/local/bin"
 
 # Detect OS

@@ -29,6 +29,11 @@ func FixPath() {
 	if runtime.GOOS == "windows" {
 		return
 	}
+	// Spawning an interactive login shell costs ~250ms; skip it when every
+	// engine CLI already resolves (terminal launches, the launchd plist).
+	if cliOnPath("claude", "codex", "agy") {
+		return
+	}
 
 	existing := splitPath(os.Getenv("PATH"))
 	seen := make(map[string]bool, len(existing))
@@ -131,4 +136,13 @@ func splitPath(p string) []string {
 		}
 	}
 	return out
+}
+
+func cliOnPath(names ...string) bool {
+	for _, n := range names {
+		if _, err := exec.LookPath(n); err != nil {
+			return false
+		}
+	}
+	return true
 }

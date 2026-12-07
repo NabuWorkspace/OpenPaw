@@ -156,10 +156,8 @@ func (m *Manager) threadWorkspaceID(threadID string) string {
 // buildWorkspacePromptSection tells the agent which workspace it's operating in.
 // Resolved per run (from the thread's own workspace) so switching workspaces
 // changes what the agent is told and concurrent chats in different workspaces
-// don't cross-contaminate. The working-directory guidance is only included for
-// CLI providers (Claude Code / Codex), whose process cwd is the workspace files
-// dir; for the OpenRouter loop (sandboxed to the identity dir) only the name is
-// stated, to avoid implying it writes into the workspace.
+// don't cross-contaminate. Every engine is a CLI whose process cwd is the
+// workspace files dir, so the prompt names that dir as the working directory.
 func (m *Manager) buildWorkspacePromptSection(providerName, workspaceID string) string {
 	id := workspaceID
 	var name string

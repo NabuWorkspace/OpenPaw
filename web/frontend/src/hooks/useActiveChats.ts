@@ -16,7 +16,7 @@
 import { useSyncExternalStore } from 'react';
 import { api } from '../lib/api';
 
-export interface ActiveChat {
+interface ActiveChat {
   thread_id: string;
   title: string;
   workspace_id?: string;

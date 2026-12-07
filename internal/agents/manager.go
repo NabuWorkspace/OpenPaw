@@ -3,11 +3,9 @@ package agents
 import (
 	"fmt"
 	"io/fs"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/openpaw/openpaw/internal/database"
 	llm "github.com/openpaw/openpaw/internal/llm"
 	"github.com/openpaw/openpaw/internal/logger"
@@ -92,13 +90,6 @@ func NewManager(db *database.DB, broadcast BroadcastFunc) *Manager {
 	}
 }
 
-func ParseModel(s string, fallback string) string {
-	if s == "" {
-		return fallback
-	}
-	return s
-}
-
 func (m *Manager) AgentTimeout() time.Duration {
 	if m.AgentTimeoutMin <= 0 {
 		return 60 * time.Minute
@@ -149,34 +140,6 @@ func (m *Manager) GatewayName() string {
 		return name
 	}
 	return "Gateway"
-}
-
-// buildAgentList lists the specialist agents the gateway may route to. Scoped to
-// workspaceID — the gateway (and therefore its routing) only knows agents that
-// live in that workspace or are global (workspace_id IS NULL).
-func (m *Manager) buildAgentList(workspaceID string) string {
-	rows, err := m.db.Query(
-		`SELECT ar.slug, ar.name, ar.description
-		 FROM agent_roles ar
-		 WHERE ar.enabled = 1 AND (ar.workspace_id IS NULL OR ar.workspace_id = ?)
-		 ORDER BY ar.sort_order ASC`,
-		workspaceID,
-	)
-	if err != nil {
-		return ""
-	}
-	defer rows.Close()
-
-	var sb strings.Builder
-	for rows.Next() {
-		var slug, name, desc string
-		if err := rows.Scan(&slug, &name, &desc); err != nil {
-			logger.Warn("scan agent role row: %v", err)
-			continue
-		}
-		sb.WriteString(fmt.Sprintf("- %s (slug: %s): %s\n", name, slug, desc))
-	}
-	return sb.String()
 }
 
 // CheckProvider logs the default engine and whether its CLI is ready.
@@ -307,10 +270,6 @@ func (m *Manager) Shutdown() {
 		m.updateAgentStatus(id, "stopped", "", "server shutdown")
 		logger.Info("Stopped agent %s during shutdown", id)
 	}
-}
-
-func generateAgentID() string {
-	return uuid.New().String()
 }
 
 // GetStreamState returns a snapshot of the current streaming state for a thread, or nil if not streaming.

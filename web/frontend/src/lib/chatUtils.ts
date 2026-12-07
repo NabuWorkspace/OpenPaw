@@ -1,19 +1,15 @@
 import type { AgentRole, StreamEvent } from './api';
 
 /**
- * The slugs the backend uses when the gateway itself is speaking.
- *
- * The gateway answers to several names — 'builder' is its row in agent_roles,
- * 'gateway' and 'pounce' are how the routing code refers to it, and an
- * unattributed assistant message is the gateway too (a routing error, a tmux
- * watch reporting back). They all resolve to one identity.
+ * Legacy slugs from the old gateway era ('builder', 'gateway', 'pounce') and
+ * unattributed system replies. They all resolve to one identity: the legacy
+ * 'builder' row when an older database still has it, otherwise no role.
  */
 const GATEWAY_SLUGS = ['', 'builder', 'gateway', 'pounce'];
 
 /**
  * Resolves a message's agent slug to the role whose name and avatar it should
- * wear. Gateway aliases collapse onto the gateway role, so a message from it
- * shows the user's chosen avatar instead of falling through to the stock one.
+ * wear. Legacy aliases collapse onto one identity.
  */
 export function resolveMessageRole(roles: AgentRole[], slug?: string | null): AgentRole | null {
   const s = slug ?? '';
@@ -42,7 +38,8 @@ export function cleanToolColons(text: string, hasTools: boolean): string {
 }
 
 export function getToolDetail(toolName: string, input: Record<string, unknown>): string {
-  switch (toolName) {
+  // MCP tools arrive prefixed ("mcp__openpaw__delegate_task").
+  switch (toolName.split('__').pop()) {
     case 'Read':
     case 'Write':
     case 'Edit':
@@ -56,12 +53,21 @@ export function getToolDetail(toolName: string, input: Record<string, unknown>):
       return (input.url as string) || '';
     case 'WebSearch':
       return (input.query as string) || '';
-    case 'call_tool':
-      return (input.endpoint as string) || '';
+    case 'delegate_task': {
+      const tasks = (input.tasks as { agent_slug?: string }[]) || [];
+      return tasks.map(t => t.agent_slug).filter(Boolean).join(', ');
+    }
     default:
       return '';
   }
 }
+
+const FRIENDLY_TOOL_NAMES: Record<string, string> = {
+  delegate_task: 'Bringing in the team',
+  build_dispatch: 'Sent to Build',
+  build_sessions: 'Checked Build',
+  notify_phone: 'Pinged your phone',
+};
 
 export function toolDisplayName(toolName: string, endpoint?: string): string {
   let name = toolName;
@@ -71,6 +77,7 @@ export function toolDisplayName(toolName: string, endpoint?: string): string {
   // Strip MCP-style prefixes, e.g. "mcp__openpaw__react_to_message" -> "react_to_message"
   const parts = name.split('__').filter(Boolean);
   if (parts.length) name = parts[parts.length - 1];
+  if (FRIENDLY_TOOL_NAMES[name]) return FRIENDLY_TOOL_NAMES[name];
   // Humanize: separators to spaces, sentence case
   name = name.replace(/[_-]+/g, ' ').trim();
   if (!name) return toolName;

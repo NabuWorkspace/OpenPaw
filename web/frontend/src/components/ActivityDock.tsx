@@ -2,7 +2,7 @@
  * ActivityDock
  *
  * The floating stack of "what is running right now" cards — background
- * automation on top, then terminals, then chats. Each card hides itself when
+ * automation on top, then chats. Each card hides itself when
  * empty so the survivors keep the same spot.
  *
  * Two things are adjustable, both persisted:
@@ -15,7 +15,7 @@
  * therefore the count on the pill, keeps running.
  *
  * Corner. Bottom-right by default, bottom-left on request, because the right
- * edge is where chat composers and canvas panels tend to be. On a desktop the
+ * edge is where chat composers and reply panels tend to be. On a desktop the
  * left position clears the sidebar, whose width depends on whether it is
  * collapsed; the dock is `fixed`, so it has to account for that itself rather
  * than being laid out around it.
@@ -60,7 +60,6 @@ export function ActivityDock() {
   const { sidebar } = useViewToggles();
   const [counts, setCounts] = useState<Record<DockKey, number>>({
     automation: 0,
-    terminals: 0,
     chats: 0,
   });
   const [open, setOpen] = useState(loadOpen);

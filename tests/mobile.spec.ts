@@ -16,17 +16,13 @@ test.describe('Mobile responsiveness', () => {
     const routes = [
       '/chat',
       '/inbox',
-      '/services',
-      '/agents',
-      '/settings',
-      '/dashboards',
-      '/scheduler',
-      '/secrets',
-      '/skills',
       '/knowledge-base',
-      '/library',
-      '/studio',
-      '/terminal',
+      '/todo-lists',
+      '/agents',
+      '/scheduler',
+      '/heartbeat',
+      '/logs',
+      '/settings',
     ];
     for (const route of routes) {
       await page.goto(route);
@@ -77,7 +73,7 @@ test.describe('Mobile responsiveness', () => {
     await expect(menu).toBeVisible();
 
     // Verify the secondary destinations.
-    for (const item of ['Services', 'Skills', 'Secrets', 'Logs', 'Context', 'Settings']) {
+    for (const item of ['Context', 'Agents', 'Scheduler', 'Heartbeat', 'Logs', 'Settings']) {
       await expect(menu.getByText(item)).toBeVisible();
     }
 
@@ -102,17 +98,5 @@ test.describe('Mobile responsiveness', () => {
     await expect(menu.getByRole('menuitem', { name: /default/i })).toBeVisible();
     await menu.getByRole('menuitem', { name: /new workspace/i }).click();
     await expect(page.getByPlaceholder('Workspace name')).toBeVisible();
-  });
-
-  test('Studio swaps between mobile panes', async ({ page }) => {
-    await page.goto('/studio');
-    await page.waitForLoadState('networkidle');
-
-    const createTab = page.getByRole('tab', { name: 'Create' });
-    const galleryTab = page.getByRole('tab', { name: 'Gallery' });
-    await expect(createTab).toHaveAttribute('aria-selected', 'true');
-    await galleryTab.click();
-    await expect(galleryTab).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByText('Nothing here yet')).toBeVisible();
   });
 });

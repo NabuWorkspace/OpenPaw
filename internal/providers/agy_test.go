@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,5 +83,18 @@ func TestAgyProviderRunsACPTurn(t *testing.T) {
 	}
 	if _, _, err := p.RunOneShot(context.Background(), "", "", "x"); err == nil {
 		t.Error("agy must refuse stateless one-shot calls")
+	}
+}
+
+func TestTrackToolUseFlagsHandlerCalls(t *testing.T) {
+	cfg, used := trackToolUse(llm.AgentConfig{ExtraHandlers: map[string]llm.ToolHandler{
+		"x": func(context.Context, string, json.RawMessage) llm.ToolResult { return llm.ToolResult{} },
+	}})
+	if used.Load() {
+		t.Fatal("flagged before any call")
+	}
+	cfg.ExtraHandlers["x"](context.Background(), "", nil)
+	if !used.Load() {
+		t.Fatal("handler call not flagged")
 	}
 }

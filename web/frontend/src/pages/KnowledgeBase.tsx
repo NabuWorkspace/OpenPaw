@@ -1,26 +1,23 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router';
-import { BookOpen, ImageIcon, UserPen, FolderTree, Folder, FolderOpen, File, ChevronRight, ChevronDown, FolderPlus, Trash2 } from 'lucide-react';
+import { BookOpen, UserPen, FolderTree, Folder, FolderOpen, File, ChevronRight, ChevronDown, FolderPlus, Trash2 } from 'lucide-react';
 import { Header } from '../components/Header';
 import { EmptyState } from '../components/EmptyState';
 import { FileEditorModal } from '../components/FileEditorModal';
 import { ContextPanel } from './Context';
-import { MediaLibraryPanel } from './MediaLibrary';
 import { api } from '../lib/api';
 import { workspaces } from '../lib/api-helpers';
 import type { WorkspaceFileNode, WorkspaceDirectory } from '../lib/types';
 
-type KnowledgeTab = 'context' | 'directory' | 'media' | 'about';
+type KnowledgeTab = 'context' | 'directory' | 'about';
 
 const knowledgeTabs: { key: KnowledgeTab; label: string; icon: typeof BookOpen }[] = [
   { key: 'context', label: 'Files', icon: BookOpen },
   { key: 'directory', label: 'Directory', icon: FolderTree },
-  { key: 'media', label: 'Media', icon: ImageIcon },
   { key: 'about', label: 'About You', icon: UserPen },
 ];
 
 function initialTabFrom(param: string | null): KnowledgeTab {
-  if (param === 'media') return 'media';
   if (param === 'about') return 'about';
   if (param === 'directory') return 'directory';
   return 'context';
@@ -438,7 +435,6 @@ export function KnowledgeBase() {
           />
         )}
         {tab === 'about' && <ContextPanel view="about" />}
-        {tab === 'media' && <MediaLibraryPanel />}
       </div>
     </div>
   );

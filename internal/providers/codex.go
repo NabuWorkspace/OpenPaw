@@ -146,8 +146,9 @@ func (p *CodexProvider) RunAgentLoop(ctx context.Context, cfg llm.AgentConfig, u
 		}
 	}
 
+	cfg, toolsUsed := trackToolUse(cfg)
 	result, sessionID, err := p.runOnce(ctx, cfg, userMessage, resumeID)
-	if err != nil && resumeID != "" && ctx.Err() == nil {
+	if err != nil && resumeID != "" && ctx.Err() == nil && !toolsUsed.Load() {
 		logger.Warn("codex resume failed (%v) — retrying with fresh session", err)
 		p.store.DeleteProviderSession(cfg.Session.ThreadID, cfg.Session.AgentSlug, p.Name())
 		result, sessionID, err = p.runOnce(ctx, cfg, userMessage, "")
@@ -333,7 +334,9 @@ func (p *CodexProvider) buildArgs(cfg llm.AgentConfig, resumeID, mcpURL string) 
 	// Approval is always "never" because this is a headless process: there is
 	// no terminal where a user can approve an MCP or shell action.
 	scopedProfile := runtime.GOOS == "darwin" && cfg.WorkspaceDir != ""
-	if scopedProfile {
+	if cfg.ReadOnly {
+		args = append(args, "-c", `sandbox_mode="read-only"`)
+	} else if scopedProfile {
 		// Permission profiles can deny reads outside workspace roots, unlike the
 		// legacy workspace-write sandbox (which still reads most of the disk).
 		// Ignore user config so an older sandbox_mode setting cannot silently
@@ -361,6 +364,8 @@ func (p *CodexProvider) buildArgs(cfg llm.AgentConfig, resumeID, mcpURL string) 
 			// headless "never" approval policy that becomes an immediate
 			// client cancellation before the request reaches the bridge.
 			"-c", `mcp_servers.openpaw.default_tools_approval_mode="approve"`,
+			// A teammate turn inside delegate_task can outlast the 60s default.
+			"-c", `mcp_servers.openpaw.tool_timeout_sec=900`,
 		)
 	}
 
@@ -398,7 +403,7 @@ func codexWorkspacePermissionArgs(cfg llm.AgentConfig) []string {
 }
 
 func (p *CodexProvider) RunOneShot(ctx context.Context, model, system, prompt string) (string, *llm.UsageInfo, error) {
-	cfg := llm.AgentConfig{Model: model, System: system, MaxTurns: 1}
+	cfg := llm.AgentConfig{Model: model, System: system, MaxTurns: 1, ReadOnly: true}
 	result, _, err := p.runOnce(ctx, cfg, prompt, "")
 	if err != nil {
 		return "", nil, err

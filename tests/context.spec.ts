@@ -43,7 +43,8 @@ test.describe.serial('Context File CRUD', () => {
     await page.waitForLoadState('networkidle');
 
     // The hidden file input sits in the sidebar footer area
-    const fileInput = page.locator('input[type="file"]');
+    // The header also has a hidden avatar input; the context uploader is the multi-file one.
+    const fileInput = page.locator('input[type="file"][multiple]');
     await expect(fileInput).toBeAttached({ timeout: 5_000 });
 
     const buffer = Buffer.from('Hello from E2E test');
@@ -53,8 +54,8 @@ test.describe.serial('Context File CRUD', () => {
       buffer,
     });
 
-    // Wait for the upload to be reflected in the sidebar
-    await expect(page.getByText('e2e-test.txt')).toBeVisible({ timeout: 15_000 });
+    // Wait for the upload to be reflected in the sidebar (shown without its extension)
+    await expect(page.getByRole('treeitem', { name: 'e2e-test' })).toBeVisible({ timeout: 15_000 });
   });
 
   // -------------------------------------------------------------------------
@@ -65,7 +66,7 @@ test.describe.serial('Context File CRUD', () => {
     await page.waitForLoadState('networkidle');
 
     // Click on the uploaded file in the sidebar to select it
-    await page.getByText('e2e-test.txt').click();
+    await page.getByRole('treeitem', { name: 'e2e-test' }).click();
 
     // The right panel should show a textarea with the file content
     const contentArea = page.locator('main textarea');
@@ -81,25 +82,25 @@ test.describe.serial('Context File CRUD', () => {
     await page.waitForLoadState('networkidle');
 
     // Click on the file to select it first
-    await page.getByText('e2e-test.txt').click();
+    await page.getByRole('treeitem', { name: 'e2e-test' }).click();
 
     // The file header shows the filename as a clickable button — click it to enter rename mode
-    const filenameButton = page.locator('main').getByRole('button', { name: 'e2e-test.txt' });
+    const filenameButton = page.locator('main').getByRole('button', { name: 'e2e-test' });
     await expect(filenameButton).toBeVisible({ timeout: 5_000 });
     await filenameButton.click();
 
     // An autofocused rename input should now appear in the file header bar
     // The rename input is the only input inside the main panel header when renaming
-    const renameInput = page.locator('main').locator('input').first();
+    const renameInput = page.locator('main main').getByRole('textbox').first();
     await expect(renameInput).toBeVisible({ timeout: 3_000 });
 
     // Clear and type the new name
-    await renameInput.fill('e2e-renamed.txt');
+    await renameInput.fill('e2e-renamed');
     await renameInput.press('Enter');
 
     // The sidebar should now show the updated filename
-    await expect(page.getByText('e2e-renamed.txt')).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('e2e-test.txt')).not.toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole('treeitem', { name: 'e2e-renamed' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('treeitem', { name: 'e2e-test' })).not.toBeVisible({ timeout: 5_000 });
   });
 
   // -------------------------------------------------------------------------
@@ -110,7 +111,7 @@ test.describe.serial('Context File CRUD', () => {
     await page.waitForLoadState('networkidle');
 
     // Right-click on the renamed file to open the context menu
-    await page.getByText('e2e-renamed.txt').click({ button: 'right' });
+    await page.getByRole('treeitem', { name: 'e2e-renamed' }).click({ button: 'right' });
 
     // The context menu should appear with a "Delete" option
     const deleteMenuItem = page.getByRole('button', { name: /^delete$/i });
@@ -126,7 +127,7 @@ test.describe.serial('Context File CRUD', () => {
 
     // Modal closes and file is removed from the sidebar
     await expect(deleteModal).not.toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('e2e-renamed.txt')).not.toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('treeitem', { name: 'e2e-renamed' })).not.toBeVisible({ timeout: 10_000 });
   });
 
   // -------------------------------------------------------------------------

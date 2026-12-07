@@ -45,6 +45,8 @@ type delegateTaskResult struct {
 	Result    string  `json:"result"`
 	Error     string  `json:"error,omitempty"`
 	CostUSD   float64 `json:"cost_usd"`
+	// MessageID is the teammate's reply as posted in the thread.
+	MessageID string `json:"message_id,omitempty"`
 }
 
 // getAvailableAgentsForDelegation returns enabled agents that can be delegated to,
@@ -70,22 +72,19 @@ func (m *Manager) getAvailableAgentsForDelegation(parentSlug, workspaceID string
 	return agents
 }
 
-// buildDelegationPromptSection generates the system prompt section that teaches
-// agents about delegation and lists available agents.
+// buildDelegationPromptSection teaches an agent to pull teammates into the
+// current chat. Teammates answer in the thread as themselves, so the user
+// watches the team work instead of reading a summary of hidden sub-tasks.
 func buildDelegationPromptSection(agents []delegateAgentInfo) string {
 	var sb strings.Builder
-	sb.WriteString("## DELEGATION\n\n")
-	sb.WriteString("You can delegate tasks to specialist agents who work **in parallel** using the `delegate_task` tool.\n\n")
-	sb.WriteString("Use `delegate_task` when:\n")
-	sb.WriteString("- Multiple independent subtasks would benefit from specialist expertise\n")
-	sb.WriteString("- Parallel execution would save time (e.g. research + analysis simultaneously)\n")
-	sb.WriteString("- A task falls outside your area of expertise\n\n")
-	sb.WriteString("**Important guidelines:**\n")
-	sb.WriteString("- Each sub-agent receives ONLY the task description (no conversation history)\n")
-	sb.WriteString("- Write clear, self-contained task descriptions with all necessary context\n")
-	sb.WriteString("- Sub-agents return text results — synthesize them into your response\n")
-	sb.WriteString("- Maximum 5 tasks per delegation call\n\n")
-	sb.WriteString("Available agents for delegation:\n")
+	sb.WriteString("## YOUR TEAM (bring them into this chat)\n\n")
+	sb.WriteString("Use `delegate_task` to bring teammates into this conversation. Each one sees the recent chat, ")
+	sb.WriteString("answers in their own voice as a message the user can read, and works in parallel with the others.\n\n")
+	sb.WriteString("- Bring someone in when their job fits better than yours, or when two views beat one (research + critique).\n")
+	sb.WriteString("- Give each a crisp ask: what you need back and in what shape. Max 5 per call.\n")
+	sb.WriteString("- Their replies are already in the chat. After they answer, do NOT repeat them: add only the synthesis, the decision, or the next step.\n")
+	sb.WriteString("- Skip the team for quick answers you can give yourself.\n\n")
+	sb.WriteString("Teammates:\n")
 	for _, a := range agents {
 		sb.WriteString(fmt.Sprintf("- **%s** (slug: `%s`) — %s\n", a.Name, a.Slug, a.Description))
 	}
@@ -196,6 +195,7 @@ func (m *Manager) makeDelegateTaskHandler(threadID, parentSlug string) llm.ToolH
 				} else {
 					taskResult.Status = "completed"
 					taskResult.Result = result.text
+					taskResult.MessageID = m.postTeammateMessage(threadID, agentSlug, result)
 					taskResult.CostUSD = result.costUSD
 					m.db.Exec(
 						"UPDATE subagent_tasks SET status = 'completed', result_text = ?, cost_usd = ?, input_tokens = ?, output_tokens = ?, completed_at = ? WHERE id = ?",
@@ -220,6 +220,7 @@ func (m *Manager) makeDelegateTaskHandler(threadID, parentSlug string) llm.ToolH
 					"task_summary":   truncateStr(taskDesc, 100, true),
 					"result_preview": preview,
 					"cost_usd":       taskResult.CostUSD,
+					"message_id":     taskResult.MessageID,
 				})
 			}(i, task.AgentSlug, task.Task)
 		}
@@ -228,6 +229,7 @@ func (m *Manager) makeDelegateTaskHandler(threadID, parentSlug string) llm.ToolH
 
 		// Build combined result for parent agent
 		outputJSON, _ := json.Marshal(results)
+		output := string(outputJSON) + "\n\nThese replies are already posted in the chat under each teammate's name. Don't repeat them; add only your synthesis, decision, or next step."
 
 		m.broadcast("subagent_status", map[string]interface{}{
 			"thread_id":   threadID,
@@ -237,7 +239,7 @@ func (m *Manager) makeDelegateTaskHandler(threadID, parentSlug string) llm.ToolH
 		})
 
 		logger.Info("Delegation from %s completed: %d tasks", parentSlug, len(params.Tasks))
-		return llm.ToolResult{Output: string(outputJSON)}
+		return llm.ToolResult{Output: output}
 	}
 }
 
@@ -269,8 +271,20 @@ func (m *Manager) roleChatSubAgent(ctx context.Context, agentSlug, task, threadI
 		}
 	}
 
-	// Add delegation preamble
-	systemPrompt += "\n\n## DELEGATED TASK MODE\nYou have been delegated a specific task by another agent. Complete it concisely and return your findings. Focus only on the task below — do not ask follow-up questions."
+	var parentName, selfName string
+	m.db.QueryRow("SELECT name FROM agent_roles WHERE slug = ?", parentSlug).Scan(&parentName)
+	m.db.QueryRow("SELECT name FROM agent_roles WHERE slug = ?", agentSlug).Scan(&selfName)
+	if parentName == "" {
+		parentName = parentSlug
+	}
+	if selfName == "" {
+		selfName = agentSlug
+	}
+	systemPrompt += fmt.Sprintf("\n\n## IN THE CHAT\nYou are %[1]s. %[2]s brought you into this conversation with the ask below. "+
+		"Your reply is posted in the chat under your name, so speak in your own voice to the user and the team. "+
+		"Speak only as %[1]s: other teammates answer in their own messages, so never write lines for them or comment on whether they can reply. "+
+		"Don't prefix your reply with your name. Answer the ask directly and concisely; no follow-up questions, no narrating what you're about to do.", selfName, parentName)
+	task = threadTranscript(m, threadID, 12) + task
 
 	// Add current time
 	systemPrompt += fmt.Sprintf("\n\nCurrent time: %s", time.Now().Format("Monday, January 2, 2006 at 3:04 PM MST"))
@@ -298,6 +312,14 @@ func (m *Manager) roleChatSubAgent(ctx context.Context, agentSlug, task, threadI
 		},
 	}
 
+	// Teammates can hand work to Build (Foreman's whole job) but can't bring
+	// in further teammates, so a huddle never recurses.
+	if m.Build != nil {
+		cfg.System += "\n\n---\n\n" + buildBuildPromptSection()
+		cfg.ExtraTools = BuildBuildToolDefs()
+		cfg.ExtraHandlers = MakeBuildToolHandlers(m.db, m.Build, agentSlug, threadID)
+	}
+
 	result, err := provider.RunAgentLoop(subCtx, cfg, task)
 	if err != nil {
 		return nil, fmt.Errorf("sub-agent %s failed: %w", agentSlug, err)
@@ -320,4 +342,73 @@ func truncateStr(s string, maxLen int, ellipsis bool) string {
 		return s[:maxLen-3] + "..."
 	}
 	return s[:maxLen]
+}
+
+// threadTranscript renders the last n chat messages so a teammate joins the
+// conversation with context instead of a bare task string.
+func threadTranscript(m *Manager, threadID string, n int) string {
+	if threadID == "" {
+		return ""
+	}
+	rows, err := m.db.Query(
+		`SELECT role, content, COALESCE((SELECT name FROM agent_roles r WHERE r.slug = c.agent_role_slug), '')
+		 FROM chat_messages c WHERE thread_id = ? AND role IN ('user', 'assistant') ORDER BY created_at DESC LIMIT ?`, threadID, n)
+	if err != nil {
+		return ""
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var role, content, name string
+		if rows.Scan(&role, &content, &name) != nil {
+			continue
+		}
+		who := "User"
+		if role != "user" {
+			who = name
+			if who == "" {
+				who = "Agent"
+			}
+		}
+		// Quote every body line so text inside a message ("Scout: ...",
+		// "## Your ask") can't pass for another speaker or for the ask.
+		body := truncateStr(strings.TrimSpace(content), 1500, true)
+		lines = append(lines, fmt.Sprintf("%s:\n> %s", who, strings.ReplaceAll(body, "\n", "\n> ")))
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
+		lines[i], lines[j] = lines[j], lines[i]
+	}
+	return "## Conversation so far\n" + strings.Join(lines, "\n\n") + "\n\n## Your ask\n"
+}
+
+// postTeammateMessage saves a teammate's reply as its own chat message, adds
+// the teammate to the thread, and tells open clients to show it right away.
+func (m *Manager) postTeammateMessage(threadID, agentSlug string, r *subAgentResult) string {
+	if threadID == "" || strings.TrimSpace(r.text) == "" {
+		return ""
+	}
+	id := uuid.New().String()
+	if _, err := m.db.Exec(
+		"INSERT INTO chat_messages (id, thread_id, role, content, agent_role_slug, cost_usd, input_tokens, output_tokens, created_at) VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?)",
+		id, threadID, r.text, agentSlug, r.costUSD, r.inputTokens, r.outputTokens, time.Now().UTC(),
+	); err != nil {
+		logger.Error("Failed to post %s's reply: %v", agentSlug, err)
+		return ""
+	}
+	if res, err := m.db.Exec("INSERT OR IGNORE INTO thread_members (thread_id, agent_role_slug) VALUES (?, ?)", threadID, agentSlug); err == nil {
+		if n, _ := res.RowsAffected(); n > 0 {
+			var name, avatar string
+			m.db.QueryRow("SELECT name, avatar_path FROM agent_roles WHERE slug = ?", agentSlug).Scan(&name, &avatar)
+			m.broadcast("thread_member_joined", map[string]interface{}{
+				"thread_id": threadID, "agent_role_slug": agentSlug, "name": name, "avatar_path": avatar,
+			})
+		}
+	}
+	m.broadcast("agent_status", map[string]interface{}{
+		"thread_id": threadID, "status": "message_saved", "agent_role_slug": agentSlug,
+	})
+	return id
 }

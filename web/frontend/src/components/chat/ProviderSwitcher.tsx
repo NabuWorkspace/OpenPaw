@@ -1,67 +1,27 @@
 /**
- * ProviderSwitcher — pick the engine from the composer.
+ * ProviderSwitcher — pick the app's default engine from the composer.
  *
- * Which provider is answering changes cost, speed and capability, so it
- * belongs next to the prompt rather than buried in Settings. Each provider
- * carries its own model choice (an id only means something to the provider it
- * came from), so switching here also swaps the models.
- *
- * The model name is deliberately NOT shown. A thread runs two of them — the
- * gateway model routes, the builder model works — so naming one here read as
- * "this is the model answering you", which was wrong more often than right.
- * Settings → AI Models is where the pair is visible together.
- *
- * CLI providers appear only when their binary is installed and logged in;
- * unavailable ones stay listed but disabled, since "Codex is missing" is more
- * useful than Codex silently not existing.
+ * Engines are local CLIs (Claude Code, Codex, Antigravity). Each keeps its own
+ * model choice, so switching here also swaps the models. Engines that aren't
+ * installed or logged in stay listed but disabled.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Cpu, Loader2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useToast } from '../Toast';
-
-interface ProviderStatus {
-  configured?: boolean;
-  available?: boolean;
-  authenticated?: boolean;
-  source?: string;
-}
-
-interface ProviderInfo {
-  active: string;
-  providers: Record<string, ProviderStatus>;
-}
-
-const LABELS: Record<string, string> = {
-  openrouter: 'OpenRouter',
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-};
-
-const ORDER = ['openrouter', 'claude-code', 'codex'];
-
-function labelFor(name: string) {
-  return LABELS[name] ?? name;
-}
-
-/** A provider is usable when it has a key (OpenRouter) or a working CLI. */
-function isUsable(name: string, s: ProviderStatus | undefined): boolean {
-  if (!s) return false;
-  if (name === 'openrouter') return Boolean(s.configured);
-  return Boolean(s.available ?? s.configured);
-}
+import { ENGINES, engineLabel as labelFor, engineReady, fetchEngineInfo, type EngineInfo } from '../../lib/provider';
 
 export function ProviderSwitcher({ onChanged }: { onChanged?: () => void }) {
   const { toast } = useToast();
-  const [info, setInfo] = useState<ProviderInfo | null>(null);
+  const [info, setInfo] = useState<EngineInfo | null>(null);
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     try {
-      const data = await api.get<ProviderInfo>('/settings/llm-provider');
+      const data = await fetchEngineInfo();
       setInfo(data);
     } catch {
       /* leave the control hidden rather than showing a broken state */
@@ -101,7 +61,7 @@ export function ProviderSwitcher({ onChanged }: { onChanged?: () => void }) {
 
   if (!info) return null;
 
-  const names = ORDER.filter(n => n in (info.providers ?? {}));
+  const names = ENGINES.filter(n => n in (info.providers ?? {}));
 
   return (
     <div ref={ref} className="relative">
@@ -126,7 +86,7 @@ export function ProviderSwitcher({ onChanged }: { onChanged?: () => void }) {
             Engine
           </p>
           {names.map(name => {
-            const usable = isUsable(name, info.providers[name]);
+            const usable = engineReady(info.providers[name]);
             const active = name === info.active;
             return (
               <button
@@ -163,7 +123,7 @@ export function ProviderSwitcher({ onChanged }: { onChanged?: () => void }) {
           })}
           <div className="border-t border-border-0 mt-1 pt-1">
             <p className="px-3 py-1 text-[10px] text-text-3 leading-relaxed">
-              Each engine keeps its own model. Change them in Settings → AI Models.
+              Each engine keeps its own model. Change them in Settings → Engines.
             </p>
           </div>
         </div>

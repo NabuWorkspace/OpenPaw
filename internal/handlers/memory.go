@@ -158,11 +158,3 @@ func (h *MemoryHandler) DeleteMemory(w http.ResponseWriter, r *http.Request) {
 }
 
 // Gateway memory endpoints
-
-func (h *MemoryHandler) ListGatewayMemories(w http.ResponseWriter, r *http.Request) {
-	h.listMemoriesForSlug(w, r, "gateway")
-}
-
-func (h *MemoryHandler) GetGatewayStats(w http.ResponseWriter, r *http.Request) {
-	h.statsForSlug(w, r, "gateway")
-}

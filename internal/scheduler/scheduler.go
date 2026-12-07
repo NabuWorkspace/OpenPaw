@@ -115,7 +115,7 @@ func (s *Scheduler) setNextRun(id, expr string) {
 		s.db.Exec("UPDATE schedules SET next_run_at = NULL WHERE id = ?", id)
 		return
 	}
-	s.db.Exec("UPDATE schedules SET next_run_at = ? WHERE id = ?", schedule.Next(time.Now().UTC()), id)
+	s.db.Exec("UPDATE schedules SET next_run_at = ? WHERE id = ?", schedule.Next(time.Now()).UTC(), id)
 }
 
 // clearNextRun drops the next-run time for a schedule that is no longer
@@ -141,12 +141,14 @@ func (s *Scheduler) syncNextRun(id, expr string) {
 
 	var due sql.NullTime
 	s.db.QueryRow("SELECT next_run_at FROM schedules WHERE id = ?", id).Scan(&due)
-	now := time.Now().UTC()
+	// Cron fires in local time, and robfig's Next evaluates in the zone of the
+	// time it is given, so feed it local times and only store UTC.
+	now := time.Now()
 	if due.Valid && due.Time.Before(now) {
-		s.recordMissedRuns(id, schedule, due.Time.UTC(), now)
+		s.recordMissedRuns(id, schedule, due.Time.Local(), now)
 	}
 
-	s.db.Exec("UPDATE schedules SET next_run_at = ? WHERE id = ?", schedule.Next(now), id)
+	s.db.Exec("UPDATE schedules SET next_run_at = ? WHERE id = ?", schedule.Next(now).UTC(), id)
 }
 
 // recordMissedRuns files one execution row covering every fire between the time
@@ -175,7 +177,7 @@ func (s *Scheduler) recordMissedRuns(id string, schedule cron.Schedule, due, now
 	if _, err := s.db.Exec(
 		`INSERT INTO schedule_executions (id, schedule_id, status, error, started_at, finished_at)
 		 VALUES (?, ?, 'missed', ?, ?, ?)`,
-		uuid.New().String(), id, msg, due, now,
+		uuid.New().String(), id, msg, due.UTC(), now.UTC(),
 	); err != nil {
 		logger.Error("Failed to record missed runs for schedule %s: %v", id, err)
 		return

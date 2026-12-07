@@ -1,5 +1,4 @@
 import { Children, isValidElement, type ReactNode } from 'react';
-import { VideoPlayer, AudioPlayer } from '../studio/MediaPlayer';
 import { Download } from 'lucide-react';
 import type { Components } from 'react-markdown';
 import type { AgentRole } from '../../lib/api';
@@ -101,10 +100,8 @@ const AUDIO_EXT_RE = /\.(mp3|wav|ogg|m4a|flac)$/i;
 /**
  * Detects playable media a message links to.
  *
- * Studio's media URLs (/api/v1/media/{id}/file) carry no extension, so
- * studio_generate appends ?kind=video|audio purely as a rendering hint — the
- * file route ignores unknown query params. Plain file paths still fall back to
- * their extension.
+ * A ?kind=video|audio query param is honoured as a rendering hint; otherwise
+ * the file extension decides.
  */
 function mediaKindFor(href: string): 'video' | 'audio' | null {
   if (!href) return null;
@@ -125,10 +122,10 @@ function renderInlineMedia(src: string, kind: 'video' | 'audio'): ReactNode {
     <span className="block my-2 max-w-md">
       {kind === 'video' ? (
         <span className="block rounded-xl overflow-hidden border border-border-1 aspect-video bg-black">
-          <VideoPlayer src={src} />
+          <video src={src} controls preload="metadata" className="w-full h-full" />
         </span>
       ) : (
-        <AudioPlayer src={src} />
+        <audio src={src} controls preload="metadata" className="w-full" />
       )}
       <button
         onClick={() => downloadFile(`${src}${src.includes('?') ? '&' : '?'}download=1`)}

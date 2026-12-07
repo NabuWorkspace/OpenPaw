@@ -4,9 +4,9 @@ import { MoreHorizontal } from 'lucide-react';
 import { APP_NAV_ITEMS } from '../lib/app-navigation';
 
 const primaryItems = [
-  { ...APP_NAV_ITEMS.find((item) => item.id === 'dashboards')!, label: 'Dashboard' },
   { ...APP_NAV_ITEMS.find((item) => item.id === 'chat')!, label: 'Chat' },
   { ...APP_NAV_ITEMS.find((item) => item.id === 'inbox')!, label: 'Inbox' },
+  { ...APP_NAV_ITEMS.find((item) => item.id === 'tasks')!, label: 'Tasks' },
 ];
 
 const primaryIds = new Set(primaryItems.map((item) => item.id));

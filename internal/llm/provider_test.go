@@ -34,14 +34,6 @@ func TestTierForModel(t *testing.T) {
 	}
 }
 
-func TestContextWindowForModel(t *testing.T) {
-	for model, want := range map[string]int{"haiku": 200_000, "sonnet": 200_000, "fable": 1_000_000, "unknown": 200_000, "": 200_000} {
-		if got := ContextWindowForModel(model); got != want {
-			t.Errorf("ContextWindowForModel(%q) = %d, want %d", model, got, want)
-		}
-	}
-}
-
 type fakeProvider struct {
 	name       string
 	configured bool

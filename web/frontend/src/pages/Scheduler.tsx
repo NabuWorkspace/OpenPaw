@@ -33,6 +33,7 @@ import {
   type ChatThread,
 } from "../lib/api";
 import { useToast } from "../components/Toast";
+import { ENGINES, engineLabel, engineReady, type EngineStatus } from "../lib/provider";
 
 const CRON_PRESETS = [
   { value: "0 */5 * * * *", label: "Every 5 minutes" },
@@ -48,35 +49,18 @@ const CRON_PRESETS = [
   { value: "custom", label: "Custom..." },
 ];
 
-const ENGINE_LABELS: Record<string, string> = {
-  openrouter: "OpenRouter",
-  "claude-code": "Claude Code",
-  codex: "Codex",
-};
-
-const ENGINE_ORDER = ["openrouter", "claude-code", "codex"];
-
-interface EngineStatus {
-  configured?: boolean;
-  available?: boolean;
-}
-
 /**
  * Engines the user can actually run on.
  *
- * Only configured engines are offered: picking one that is not installed would
+ * Only installed engines are offered: picking one that is not installed would
  * silently fall back at run time, and an unattended routine is exactly where a
  * silent fallback goes unnoticed.
  */
 function engineOptions(statuses: Record<string, EngineStatus>) {
-  const usable = ENGINE_ORDER.filter((name) => {
-    const s = statuses[name];
-    if (!s) return false;
-    return name === "openrouter" ? Boolean(s.configured) : Boolean(s.available ?? s.configured);
-  });
+  const usable = ENGINES.filter((name) => engineReady(statuses[name]));
   return [
-    { value: "", label: "Use the active engine" },
-    ...usable.map((n) => ({ value: n, label: ENGINE_LABELS[n] ?? n })),
+    { value: "", label: "Use the app default engine" },
+    ...usable.map((n) => ({ value: n, label: engineLabel(n) })),
   ];
 }
 
@@ -298,7 +282,7 @@ function ScheduleDetail({
             {schedule.provider && (
               <span className="text-text-3">
                 {" \u00b7 "}
-                {ENGINE_LABELS[schedule.provider] ?? schedule.provider}
+                {engineLabel(schedule.provider)}
               </span>
             )}
           </p>
@@ -363,7 +347,7 @@ function ScheduleDetail({
               <p className="mt-1.5 text-xs text-text-3 leading-relaxed">
                 Pins this routine to one engine, so switching engines in chat
                 does not change what it costs to run. Each engine uses its own
-                models from Settings &rarr; AI Models.
+                models from Settings &rarr; Engines.
               </p>
             </div>
 

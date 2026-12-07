@@ -89,6 +89,12 @@ func (h *SchedulesHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name and cron_expr are required")
 		return
 	}
+	expr, err := scheduler.NormalizeCron(req.CronExpr)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid cron_expr: "+err.Error())
+		return
+	}
+	req.CronExpr = expr
 	if req.AgentRoleSlug == "" || req.PromptContent == "" {
 		writeError(w, http.StatusBadRequest, "agent_role_slug and prompt_content are required")
 		return
@@ -118,7 +124,7 @@ func (h *SchedulesHandler) Create(w http.ResponseWriter, r *http.Request) {
 		workspacePtr = &req.WorkspaceID
 	}
 
-	_, err := h.db.Exec(
+	_, err = h.db.Exec(
 		`INSERT INTO schedules (id, name, description, cron_expr, tool_id, action, payload, enabled,
 		                        type, agent_role_slug, prompt_content, thread_id, workspace_id, provider, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, '', '', '{}', ?, 'prompt', ?, ?, ?, ?, ?, ?, ?)`,
@@ -198,6 +204,12 @@ func (h *SchedulesHandler) Update(w http.ResponseWriter, r *http.Request) {
 		args = append(args, *req.Description)
 	}
 	if req.CronExpr != nil {
+		expr, err := scheduler.NormalizeCron(*req.CronExpr)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid cron_expr: "+err.Error())
+			return
+		}
+		*req.CronExpr = expr
 		setClauses = append(setClauses, "cron_expr = ?")
 		args = append(args, *req.CronExpr)
 	}

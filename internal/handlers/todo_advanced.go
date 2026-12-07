@@ -167,7 +167,7 @@ func (h *TodoListsHandler) EnhanceItem(w http.ResponseWriter, r *http.Request) {
 		prompt.WriteString("\n" + s)
 	}
 
-	provider := h.agentMgr.Provider()
+	provider := h.agentMgr.UtilityProvider() // never agy for one-shots
 	if provider == nil || !provider.IsConfigured() {
 		writeError(w, http.StatusServiceUnavailable, "no AI engine is configured")
 		return

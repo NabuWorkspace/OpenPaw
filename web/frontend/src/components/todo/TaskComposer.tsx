@@ -14,13 +14,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Plus, Loader2, X, Paperclip, FolderOpen, FileText,
-  ImageIcon, Film, Music, Wand2,
+  ImageIcon, Film, Wand2,
 } from 'lucide-react';
 import { Button } from '../Button';
 import { useToast } from '../Toast';
 import { api, contextApi, type ContextFile, type ContextTree } from '../../lib/api';
-import { mediaApi } from '../../lib/api-helpers';
-import type { MediaItem, TodoAttachment } from '../../lib/types';
+import type { TodoAttachment } from '../../lib/types';
 
 type Mode = 'simple' | 'advanced';
 
@@ -54,10 +53,9 @@ export function TaskComposer({ onAdd }: Props) {
   const [saving, setSaving] = useState(false);
   const [enhancing, setEnhancing] = useState(false);
   const [pasting, setPasting] = useState(false);
-  const [picker, setPicker] = useState<null | 'context' | 'media'>(null);
+  const [picker, setPicker] = useState<null | 'context'>(null);
 
   const [contextTree, setContextTree] = useState<ContextTree | null>(null);
-  const [media, setMedia] = useState<MediaItem[]>([]);
   const pickerRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -71,15 +69,12 @@ export function TaskComposer({ onAdd }: Props) {
 
   // Loaded on first open rather than on mount — the advanced panel is opt-in
   // and most sessions never touch it.
-  const openPicker = useCallback(async (which: 'context' | 'media') => {
+  const openPicker = useCallback(async (which: 'context') => {
     setPicker(p => (p === which ? null : which));
-    if (which === 'context' && !contextTree) {
+    if (!contextTree) {
       contextApi.tree().then(setContextTree).catch(() => {});
     }
-    if (which === 'media' && media.length === 0) {
-      mediaApi.list().then(d => setMedia(d?.items ?? [])).catch(() => {});
-    }
-  }, [contextTree, media.length]);
+  }, [contextTree]);
 
   // Keyed on ref-or-path: a context file has no path until the server
   // resolves it, so comparing paths alone would let it be added twice.
@@ -239,7 +234,6 @@ export function TaskComposer({ onAdd }: Props) {
             <PickerButton icon={ImageIcon} label="Image" busy={pasting} onClick={() => fileRef.current?.click()} />
             <PickerButton icon={FileText} label="Context file" onClick={() => openPicker('context')} />
             <PickerButton icon={FolderOpen} label="Directory" onClick={attachDirectory} />
-            <PickerButton icon={Film} label="Studio media" onClick={() => openPicker('media')} />
 
             <span className="flex-1" />
 
@@ -269,18 +263,6 @@ export function TaskComposer({ onAdd }: Props) {
               </PickerPanel>
             )}
 
-            {picker === 'media' && (
-              <PickerPanel empty="Nothing in Studio yet.">
-                {media.map(m => (
-                  <PickerRow
-                    key={m.id}
-                    icon={m.media_type === 'video' ? Film : m.media_type === 'audio' ? Music : ImageIcon}
-                    label={m.prompt || m.id}
-                    onClick={() => add({ kind: 'media', ref: m.id, path: '', name: m.prompt?.slice(0, 60) || m.filename || 'media' })}
-                  />
-                ))}
-              </PickerPanel>
-            )}
           </div>
 
           <p className="text-[11px] text-text-3 leading-relaxed flex items-center gap-1">

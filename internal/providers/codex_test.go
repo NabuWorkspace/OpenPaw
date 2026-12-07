@@ -212,3 +212,12 @@ func TestCodexWorkspacePermissionArgsDenyNonWorkspaceReads(t *testing.T) {
 		}
 	}
 }
+
+// One-shot helpers (titles, summaries, SOUL drafts) must never write files.
+func TestCodexBuildArgsReadOnlyForOneShots(t *testing.T) {
+	p := NewCodexProvider(nil, nil)
+	joined := strings.Join(p.buildArgs(llm.AgentConfig{ReadOnly: true, WorkspaceDir: "/tmp/ws"}, "", ""), " ")
+	if !strings.Contains(joined, `sandbox_mode="read-only"`) || strings.Contains(joined, "danger-full-access") {
+		t.Errorf("one-shot args are not read-only:\n%s", joined)
+	}
+}

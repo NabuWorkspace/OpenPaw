@@ -6,8 +6,7 @@ project_root := justfile_directory()
 frontend_dir := project_root / "web" / "frontend"
 binary_name := "openpaw"
 go_tags := "-tags fts5"
-# Version baked into the binary via ldflags so it's correct regardless of the
-# process cwd (the desktop sidecar can't find the repo-root VERSION file).
+# Version baked into the binary via ldflags so it's correct regardless of cwd.
 app_version := trim(`cat VERSION 2>/dev/null || echo dev`)
 go_ldflags := "-ldflags=-X main.version=" + app_version
 
@@ -219,38 +218,27 @@ info:
     @echo "Go module:  github.com/openpaw/openpaw"
 
 # ============================================
-# DESKTOP (Tauri)
+# SERVICE (launchd, http://paw.go/)
 # ============================================
 
-# Build Go sidecar with target-triple name for Tauri
-desktop-sidecar: frontend-build
-    @mkdir -p desktop/src-tauri/binaries
-    CGO_ENABLED=1 go build {{go_tags}} "{{go_ldflags}}" -o desktop/src-tauri/binaries/openpaw-$(rustc --print host-tuple) ./cmd/openpaw
+# Build, install to ~/.local/bin and (re)start the always-on launchd service.
+# Listens on loopback + the tailnet IP (enki's Caddy reaches it, LAN does not); data in ~/.openpaw.
+install-service: build
+    install -m 755 {{binary_name}} ~/.local/bin/openpaw
+    mkdir -p ~/.openpaw/logs
+    sed "s|__HOME__|$HOME|g" scripts/ai.wynter.openpaw.plist > ~/Library/LaunchAgents/ai.wynter.openpaw.plist
+    launchctl bootout gui/$(id -u)/ai.wynter.openpaw 2>/dev/null || true
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.wynter.openpaw.plist
+    @echo "OpenPaw running on :41295 (http://paw.go/)"
 
-# Run Tauri dev mode (rebuilds sidecar first)
-desktop-dev: desktop-sidecar
-    cd desktop && npm run tauri dev
+# Restart the service after a rebuild without reinstalling the plist
+restart-service: build
+    install -m 755 {{binary_name}} ~/.local/bin/openpaw
+    launchctl kickstart -k gui/$(id -u)/ai.wynter.openpaw
 
-# Build production Tauri app (rebuilds sidecar first, unsigned)
-desktop-build: desktop-sidecar
-    cd desktop && npm run tauri build
-
-# Build a SIGNED + NOTARIZED macOS app (rebuilds sidecar first).
-# Requires a "Developer ID Application" cert in the keychain and
-# APPLE_ID / APPLE_PASSWORD (app-specific) / APPLE_TEAM_ID in the environment.
-# Override the cert with APPLE_SIGNING_IDENTITY=... if needed.
-desktop-release: desktop-sidecar
-    cd desktop && APPLE_SIGNING_IDENTITY="${APPLE_SIGNING_IDENTITY:-Developer ID Application: Wynter Jones (7X2UF4FZHC)}" npm run tauri build
-    ./scripts/notarize-dmg.sh
-
-# Clean desktop build artifacts
-desktop-clean:
-    rm -rf desktop/src-tauri/binaries/openpaw-*
-    rm -rf desktop/src-tauri/target
-
-# Generate desktop app icons from square icon (requires npx)
-desktop-icons:
-    cd desktop && npx @tauri-apps/cli icon ../assets/icon.png
+# Tail service logs
+service-logs:
+    tail -f ~/.openpaw/logs/openpaw.log
 
 # ============================================
 # NAVIGATION

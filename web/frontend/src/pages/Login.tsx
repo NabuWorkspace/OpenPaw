@@ -75,7 +75,7 @@ export function Login() {
             className="w-20 h-20 mx-auto mb-4 drop-shadow-[0_0_20px_rgba(232,75,165,0.3)]"
           />
           <h1 className="text-2xl font-bold text-text-0">OpenPaw</h1>
-          <p className="text-sm text-text-3 mt-1">Sign in to your dashboard</p>
+          <p className="text-sm text-text-3 mt-1">Sign in to your staff</p>
         </div>
 
         <div className="rounded-2xl border border-border-0 bg-surface-1/90 backdrop-blur-sm shadow-xl p-6">

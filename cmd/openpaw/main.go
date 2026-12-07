@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -31,7 +33,6 @@ import (
 	"github.com/openpaw/openpaw/internal/platform"
 	"github.com/openpaw/openpaw/internal/providers"
 	"github.com/openpaw/openpaw/internal/scheduler"
-	"github.com/openpaw/openpaw/internal/secrets"
 	"github.com/openpaw/openpaw/internal/server"
 	ws "github.com/openpaw/openpaw/internal/websocket"
 	"github.com/openpaw/openpaw/web"
@@ -94,10 +95,11 @@ func main() {
 		if err == nil && stored != "" {
 			jwtSecret = stored
 		} else {
-			jwtSecret, err = secrets.GenerateKey()
-			if err != nil {
+			key := make([]byte, 32)
+			if _, err := rand.Read(key); err != nil {
 				logger.Fatal("Failed to generate JWT secret: %v", err)
 			}
+			jwtSecret = hex.EncodeToString(key)
 			// Persist to database so tokens survive restarts
 			if _, err := db.Exec("INSERT INTO settings (id, key, value) VALUES (?, 'jwt_secret', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
 				"jwt-secret-key", jwtSecret); err != nil {
@@ -142,11 +144,6 @@ func main() {
 	// Migrate AGENTS.md → RUNBOOK.md
 	if err := agents.MigrateAgentsToRunbook(cfg.DataDir); err != nil {
 		logger.Error("Agents-to-runbook migration failed: %v", err)
-	}
-
-	// Initialize gateway identity directory
-	if err := agents.InitGatewayDir(cfg.DataDir); err != nil {
-		logger.Error("Gateway dir initialization failed: %v", err)
 	}
 
 	// Engines: local subscription CLIs only. OpenPaw's own tools (memory,
@@ -325,6 +322,9 @@ func main() {
 	// does not have to mean "reachable from the coffee shop wifi".
 	var remoteMode string
 	db.QueryRow("SELECT value FROM settings WHERE key = 'remote_access'").Scan(&remoteMode)
+	if env := os.Getenv("OPENPAW_REMOTE_ACCESS"); env != "" {
+		remoteMode = env // the launchd plist pins "tailscale"
+	}
 	plan := netutil.PlanListeners(netutil.ParseRemoteAccess(remoteMode), os.Getenv("OPENPAW_BIND"), cfg.Port)
 	if plan.Warning != "" {
 		logger.Warn("%s", plan.Warning)

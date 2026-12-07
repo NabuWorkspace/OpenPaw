@@ -4,133 +4,11 @@ import { useNavigate } from "react-router";
 import { User, LogOut, Camera, Settings2, Check } from "lucide-react";
 
 import { useConnectionStatus } from "../hooks/useConnectionStatus";
-import {
-  useOpenRouterBalance,
-  type BalanceData,
-} from "../hooks/useOpenRouterBalance";
 import { useDesign } from "../contexts/DesignContext";
 import { NotificationBell } from "./NotificationBell";
 import { MobileWorkspaceSwitcher } from "./MobileWorkspaceSwitcher";
 import { startWindowDrag } from "../lib/tauri";
 import { useViewToggles, type ViewToggleKey } from "../contexts/viewToggles";
-
-function fmt(n: number): string {
-  if (n < 0.01 && n > 0) return `$${n.toFixed(4)}`;
-  return `$${n.toFixed(2)}`;
-}
-
-function BalanceBadge({ balance }: { balance: BalanceData }) {
-  const [hover, setHover] = useState(false);
-
-  // Cost/credit UI is OpenRouter-only. CLI subscription providers (Claude Code /
-  // Codex) have no per-token billing, so render nothing here.
-  if (balance.subscription) return null;
-
-  const hasCredits = balance.totalCredits !== null;
-  const creditBalance = hasCredits
-    ? balance.totalCredits! - (balance.totalUsage ?? 0)
-    : null;
-
-  const hasData =
-    creditBalance !== null ||
-    balance.limitRemaining !== null ||
-    balance.usage !== null;
-  if (!hasData) return null;
-
-  const badgeLabel =
-    creditBalance !== null
-      ? fmt(creditBalance)
-      : balance.limitRemaining !== null
-        ? fmt(balance.limitRemaining)
-        : `${fmt(balance.usage!)} used`;
-
-  const isLow =
-    creditBalance !== null
-      ? creditBalance < (balance.totalCredits ?? 0) * 0.1
-      : balance.limitRemaining !== null &&
-        balance.limit !== null &&
-        balance.limitRemaining < balance.limit * 0.1;
-
-  return (
-    <div
-      className="relative hidden sm:block"
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-    >
-      <span
-        tabIndex={0}
-        onFocus={() => setHover(true)}
-        onBlur={() => setHover(false)}
-        className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium cursor-default ${
-          isLow
-            ? "bg-red-500/10 text-red-400"
-            : creditBalance !== null || balance.limitRemaining !== null
-              ? "bg-accent-primary/10 text-accent-primary"
-              : "bg-surface-2 text-text-2"
-        }`}
-      >
-        {badgeLabel}
-      </span>
-
-      {hover && (
-        <div className="absolute right-0 top-full mt-2 w-56 rounded-lg border border-border-0 bg-surface-1 shadow-xl p-3 z-50">
-          <p className="text-[11px] font-semibold text-text-0 mb-2 pb-1.5 border-b border-border-0">
-            OpenRouter{balance.label ? ` \u2014 ${balance.label}` : ""}
-          </p>
-          <div className="space-y-1.5 text-[11px]">
-            {creditBalance !== null && (
-              <Row
-                label="Credits"
-                value={fmt(creditBalance)}
-                className="text-accent-primary font-semibold"
-              />
-            )}
-            {balance.totalCredits !== null && (
-              <Row label="Total Purchased" value={fmt(balance.totalCredits)} />
-            )}
-            {balance.limitRemaining !== null && (
-              <Row label="Key Limit Left" value={fmt(balance.limitRemaining)} />
-            )}
-            {balance.usage !== null && (
-              <Row label="Total Spent" value={fmt(balance.usage)} />
-            )}
-            {balance.usageMonthly !== null && (
-              <Row label="This Month" value={fmt(balance.usageMonthly)} />
-            )}
-            {balance.rateLimit && (
-              <Row
-                label="Rate Limit"
-                value={`${balance.rateLimit.requests}/${balance.rateLimit.interval}`}
-              />
-            )}
-            {balance.isFreeTier && (
-              <p className="text-[10px] text-amber-400 mt-1.5 pt-1.5 border-t border-border-0">
-                Free tier
-              </p>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Row({
-  label,
-  value,
-  className,
-}: {
-  label: string;
-  value: string;
-  className?: string;
-}) {
-  return (
-    <div className="flex justify-between items-center">
-      <span className="text-text-3">{label}</span>
-      <span className={className || "text-text-1"}>{value}</span>
-    </div>
-  );
-}
 
 interface HeaderProps {
   title: string;
@@ -145,7 +23,7 @@ interface HeaderProps {
  * which were easy to miss and gave no hint of what they controlled.
  */
 function ViewTogglesMenu() {
-  const { sidebar, chatList, chatPanel, canvas, toggle } = useViewToggles();
+  const { sidebar, chatList, chatPanel, toggle } = useViewToggles();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -158,17 +36,14 @@ function ViewTogglesMenu() {
     return () => document.removeEventListener('mousedown', onClick);
   }, [open]);
 
-  // Canvas is listed here as well as in the chat itself, because turning it on
-  // hides the chat list its own button lives in.
   const items: { key: ViewToggleKey; label: string; checked: boolean }[] = [
     { key: 'sidebar', label: 'Toggle Sidebar', checked: sidebar },
     { key: 'chatList', label: 'Toggle Chat List', checked: chatList },
     { key: 'chatPanel', label: 'Toggle Chat Panel', checked: chatPanel },
-    { key: 'canvas', label: 'Toggle Canvas', checked: canvas },
   ];
 
   // Every pane this menu controls is desktop-only: the sidebar is hidden below
-  // `md`, and the chat list, chat panel and canvas each have their own drawer
+  // `md`, and the chat list and chat panel each have their own drawer
   // buttons there. Showing it on a phone would only crowd the bar with toggles
   // that do nothing visible.
   return (
@@ -207,7 +82,6 @@ function ViewTogglesMenu() {
 
 export function Header({ title, count, actions, hideTitleOnMobile }: HeaderProps) {
   const connected = useConnectionStatus();
-  const balance = useOpenRouterBalance();
   const { showMascot } = useDesign();
   const { user, logout, refreshUser } = useAuth();
   const navigate = useNavigate();
@@ -317,8 +191,6 @@ export function Header({ title, count, actions, hideTitleOnMobile }: HeaderProps
               Disconnected
             </span>
           )}
-
-          <BalanceBadge balance={balance} />
 
           <NotificationBell />
 

@@ -6,31 +6,26 @@ import { useParams, useNavigate } from 'react-router';
 import {
   Plus, MessageSquare, ArrowUp,
   ChevronDown, ChevronLeft, ChevronRight, ChevronUp, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Loader2, Trash2, Pencil, Check, X,
-  Coins, Minimize2, Square, Users, AlertTriangle,
-  Paperclip, FileText, FolderOpen, FolderPlus, ListTodo, Bot, CircleCheck, CircleDot, ImageIcon, Wrench, Pin, Sparkles,
-  Clock, CornerDownLeft, MonitorPlay, Brain,
+  Minimize2, Square, Users, AlertTriangle,
+  Paperclip, FileText, FolderOpen, FolderPlus, ListTodo, Bot, CircleCheck, CircleDot, Pin, Sparkles,
+  Clock, CornerDownLeft, Brain,
 } from 'lucide-react';
 import { Header } from '../components/Header';
 import { Button } from '../components/Button';
 import { SearchBar } from '../components/SearchBar';
 import { Modal } from '../components/Modal';
 import { api, type ChatThread, type ChatMessage, type AgentRole, type StreamEvent, type WSMessage, type ThreadStats, type ThreadMember, type SubAgentTask, contextApi, type ContextFile, type ContextTree, type ContextTreeNode, type PastedImage, threadMembers } from '../lib/api';
-import { todoApi, mediaApi, threadPins } from '../lib/api-helpers';
-import { useOpenRouterBalance } from '../hooks/useOpenRouterBalance';
+import { todoApi, threadPins } from '../lib/api-helpers';
 import { CLI_CONTEXT_LIMIT } from '../lib/provider';
-import type { TodoItem, MediaItem, Tool, ThreadPin } from '../lib/types';
+import type { TodoItem, ThreadPin } from '../lib/types';
 import { useToast } from '../components/Toast';
 import { ProviderSwitcher } from '../components/chat/ProviderSwitcher';
-import { CompanionAvatar } from '../components/companion/CompanionAvatar';
 import { useAuth } from '../contexts/AuthContext';
 import { useWebSocket } from '../lib/useWebSocket';
-import { detectBestWidget } from '../components/widgets/detectWidget';
 import { timeAgo, getToolDetail, resolveMessageRole } from '../lib/chatUtils';
-import { MessageBubble, StreamingMessage } from '../components/chat/MessageBubbles';
+import { MessageBubble, StreamingMessage, AgentAvatar } from '../components/chat/MessageBubbles';
 import { MessageThreadPanel } from '../components/chat/MessageThreadPanel';
-import { TmuxSessionCard } from '../components/chat/TmuxSessionCard';
-import { CanvasPanel, type CanvasEntry } from '../components/chat/CanvasPanel';
-import { SplitDivider } from '../components/workbench/SplitDivider';
+import { SplitDivider } from '../components/chat/SplitDivider';
 import { useThreadList } from '../hooks/useThreadList';
 import { useStreamingState } from '../hooks/useStreamingState';
 import { useAutocomplete } from '../hooks/useAutocomplete';
@@ -69,30 +64,6 @@ function buildContextItems(tree: ContextTree): ContextItem[] {
   return items;
 }
 
-function ToolPickerRow({ tool, selected, onSelect }: { tool: Tool; selected: boolean; onSelect: () => void }) {
-  return (
-    <button
-      role="option"
-      aria-selected={selected}
-      onClick={onSelect}
-      className={`w-full flex items-center gap-3 px-4 py-2 text-left transition-colors cursor-pointer ${
-        selected ? 'bg-accent-muted' : 'hover:bg-surface-2'
-      }`}
-    >
-      <Wrench className="w-4 h-4 text-accent-primary flex-shrink-0" aria-hidden="true" />
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-text-0 truncate">{tool.name}</p>
-        {tool.description && (
-          <p className="text-xs text-text-3 truncate">{tool.description}</p>
-        )}
-      </div>
-      {tool.status !== 'running' && (
-        <span className="text-[10px] uppercase tracking-wide text-text-3 flex-shrink-0">{tool.status}</span>
-      )}
-    </button>
-  );
-}
-
 /**
  * A message typed while the AI was still answering.
  *
@@ -108,20 +79,6 @@ interface QueuedMessage {
   attachments: File[];
   images: { image: PastedImage; preview: string }[];
   directories: string[];
-  tools: Tool[];
-  canvasDocument?: { id: string; name: string };
-}
-
-function loadCanvasEntries(): Record<string, CanvasEntry> {
-  try {
-    const stored = JSON.parse(localStorage.getItem('openpaw_canvas_urls') || '{}') as Record<string, CanvasEntry | { url: string; title?: string }>;
-    return Object.fromEntries(Object.entries(stored).map(([threadId, entry]) => {
-      if ('kind' in entry) return [threadId, entry];
-      return [threadId, { kind: 'preview', ...entry } satisfies CanvasEntry];
-    }));
-  } catch {
-    return {};
-  }
 }
 
 export function Chat() {
@@ -141,9 +98,7 @@ export function Chat() {
   const {
     streamingText, setStreamingText, appendStreamingText,
     streamingTools, setStreamingTools,
-    streamingWidgets, setStreamingWidgets,
     costInfo, setCostInfo,
-    thinkingText, setThinkingText,
     resetStreaming,
   } = useStreamingState();
   const {
@@ -155,14 +110,6 @@ export function Chat() {
     contextFilter, setContextFilter,
     contextIndex, setContextIndex,
     contextAnchorRef,
-    mediaOpen, setMediaOpen,
-    mediaFilter, setMediaFilter,
-    mediaIndex, setMediaIndex,
-    mediaAnchorRef,
-    toolOpen, setToolOpen,
-    toolFilter, setToolFilter,
-    toolIndex, setToolIndex,
-    toolAnchorRef,
   } = useAutocomplete();
   const [activeThread, setActiveThread] = useState<string | null>(() => localStorage.getItem('openpaw_active_thread'));
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -222,42 +169,10 @@ export function Chat() {
   const [showThreads, setShowThreads] = useState(() => window.innerWidth >= 768);
   // Chat list + right panel visibility come from the header's view-options
   // menu so all three layout toggles live in one place.
-  const { chatList, chatPanel, canvas, set: setViewToggle } = useViewToggles();
+  const { chatList, chatPanel, set: setViewToggle } = useViewToggles();
   const threadsCollapsed = !chatList;
 
-  // Reply threads and the canvas both need the full right side of the chat.
-  // Treat them as mutually exclusive so a hidden reply panel cannot keep
-  // receiving input behind an open document or preview.
-  useEffect(() => {
-    if (canvas) setThreadRoot(null);
-  }, [canvas]);
-
-  // Canvas: the preview pane. Its address is kept per thread — one chat is a
-  // dev server, the next is a file somewhere else, and carrying one chat's
-  // preview into another is never what was meant.
-  const [canvasEntries, setCanvasEntries] = useState<Record<string, CanvasEntry>>(loadCanvasEntries);
-  const canvasEntry = activeThread ? canvasEntries[activeThread] : undefined;
-  const setCanvasEntry = useCallback((threadId: string, entry: CanvasEntry) => {
-    setCanvasEntries(prev => {
-      const next = { ...prev, [threadId]: entry };
-      try { localStorage.setItem('openpaw_canvas_urls', JSON.stringify(next)); } catch { /* quota — the canvas still works, it just won't be remembered */ }
-      return next;
-    });
-  }, []);
-  const setCanvasUrl = useCallback((threadId: string, url: string, title?: string) => {
-    setCanvasEntry(threadId, { kind: 'preview', url, title });
-  }, [setCanvasEntry]);
-  const setCanvasDocument = useCallback((threadId: string, documentId: string, title?: string) => {
-    setCanvasEntry(threadId, { kind: 'document', documentId, title });
-  }, [setCanvasEntry]);
-  const [contextDocumentRevisions, setContextDocumentRevisions] = useState<Record<string, number>>({});
-  // Split position, as the canvas's share of the row.
-  const [canvasWidthPct, setCanvasWidthPct] = useState(() => {
-    const stored = Number(localStorage.getItem('openpaw_canvas_width_pct'));
-    return stored >= 20 && stored <= 80 ? stored : 50;
-  });
-  useEffect(() => { localStorage.setItem('openpaw_canvas_width_pct', String(Math.round(canvasWidthPct))); }, [canvasWidthPct]);
-  const canvasRowRef = useRef<HTMLDivElement>(null);
+  const chatRowRef = useRef<HTMLDivElement>(null);
   const [sending, setSending] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [streamActive, setStreamActive] = useState(false);
@@ -274,13 +189,6 @@ export function Chat() {
 
   const [contextItems, setContextItems] = useState<ContextItem[]>([]);
   const [attachedContextFiles, setAttachedContextFiles] = useState<ContextFile[]>([]);
-  const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
-
-  // Services attachable via the `#` trigger. `/tools` already returns this
-  // workspace's tools plus global ones (workspace_id === null).
-  const [toolItems, setToolItems] = useState<Tool[]>([]);
-  const [attachedTools, setAttachedTools] = useState<Tool[]>([]);
-  const [toolsLoaded, setToolsLoaded] = useState(false);
 
   // Pinned (archived) chats: the sidebar tab, the explainer modal target, and
   // the pin state of the thread currently open.
@@ -338,31 +246,6 @@ export function Chat() {
     () => filteredContextItems.flatMap(i => (i.kind === 'file' ? [i.file] : [])),
     [filteredContextItems],
   );
-
-  const filteredMediaItems = useMemo(() => mediaItems.filter(item =>
-    item.prompt.toLowerCase().includes(mediaFilter.toLowerCase()) ||
-    item.source_model.toLowerCase().includes(mediaFilter.toLowerCase())
-  ), [mediaItems, mediaFilter]);
-
-  // `#` picker: filter by name/description, then split into workspace vs global
-  // sections. `flatTools` keeps one running index so arrow keys move across
-  // both sections as a single list.
-  const filteredTools = useMemo(() => {
-    const q = toolFilter.toLowerCase();
-    const attachedIds = new Set(attachedTools.map(t => t.id));
-    return toolItems.filter(t =>
-      !attachedIds.has(t.id) &&
-      (t.name.toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q))
-    );
-  }, [toolItems, toolFilter, attachedTools]);
-
-  const workspaceTools = useMemo(() => filteredTools.filter(t => !!t.workspace_id), [filteredTools]);
-  const globalTools = useMemo(() => filteredTools.filter(t => !t.workspace_id), [filteredTools]);
-  const flatTools = useMemo(() => [...workspaceTools, ...globalTools], [workspaceTools, globalTools]);
-
-  // The picker is only "live" (rendered + capturing keys) when it has matches
-  // or the workspace has no tools at all.
-  const toolPickerVisible = toolOpen && toolsLoaded && (flatTools.length > 0 || toolItems.length === 0);
 
   const insertMention = (role: AgentRole) => {
     const ta = textareaRef.current;
@@ -434,69 +317,6 @@ export function Chat() {
     } catch (e) { console.warn('loadContextItems failed:', e); }
   };
 
-  // Load media items for @@ autocomplete
-  const loadMediaItems = async () => {
-    try {
-      const data = await mediaApi.list({ per_page: 20, type: 'image' });
-      if (data?.items) setMediaItems(data.items);
-    } catch { /* media library may not have items yet */ }
-  };
-
-  const insertMediaRef = (item: MediaItem) => {
-    const ta = textareaRef.current;
-    if (!ta || mediaAnchorRef.current === null) return;
-    const before = input.slice(0, mediaAnchorRef.current);
-    const after = input.slice(ta.selectionStart);
-    const label = item.prompt.slice(0, 40) || item.filename || 'image';
-    const tag = `@@[${label}](${item.id})`;
-    const newValue = `${before}${tag} ${after}`;
-    setInput(newValue);
-    setMediaOpen(false);
-    setMediaFilter('');
-    mediaAnchorRef.current = null;
-    setTimeout(() => {
-      const pos = before.length + tag.length + 1;
-      ta.selectionStart = pos;
-      ta.selectionEnd = pos;
-      ta.focus();
-      autoResize(ta);
-    }, 0);
-  };
-
-  // Load tools for the `#` picker. `/tools` is already scoped to the active
-  // workspace + globals, so no extra filtering is needed here.
-  const loadToolItems = async () => {
-    try {
-      const data = await api.get<Tool[]>('/tools');
-      setToolItems(Array.isArray(data) ? data : []);
-    } catch (e) {
-      console.warn('loadToolItems failed:', e);
-    } finally {
-      setToolsLoaded(true);
-    }
-  };
-
-  // Attaching a tool strips the `#query` text and adds a chip instead — the
-  // tool travels in the `tools` payload field, not in the message text.
-  const attachTool = (tool: Tool) => {
-    const ta = textareaRef.current;
-    if (!ta || toolAnchorRef.current === null) return;
-    const before = input.slice(0, toolAnchorRef.current);
-    const after = input.slice(ta.selectionStart);
-    const newValue = `${before}${after}`;
-    setInput(newValue);
-    setAttachedTools(prev => prev.some(t => t.id === tool.id) ? prev : [...prev, tool]);
-    setToolOpen(false);
-    setToolFilter('');
-    toolAnchorRef.current = null;
-    setTimeout(() => {
-      ta.selectionStart = before.length;
-      ta.selectionEnd = before.length;
-      ta.focus();
-      autoResize(ta);
-    }, 0);
-  };
-
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = e.target.value;
     const cursorPos = e.target.selectionStart;
@@ -532,35 +352,6 @@ export function Chat() {
       contextAnchorRef.current = null;
     }
 
-    // Detect @@ trigger for media library references
-    const mediaMatch = textBefore.match(/@@(\w*)$/);
-    if (mediaMatch && !atMatch && !bangMatch) {
-      mediaAnchorRef.current = cursorPos - mediaMatch[0].length;
-      setMediaFilter(mediaMatch[1]);
-      setMediaOpen(true);
-      setMediaIndex(0);
-      if (mediaItems.length === 0) loadMediaItems();
-    } else if (!mediaMatch) {
-      setMediaOpen(false);
-      setMediaFilter('');
-      mediaAnchorRef.current = null;
-    }
-
-    // Detect # trigger for attaching Services (only at the start of the input or
-    // after whitespace, so `#` inside a word or a markdown heading is ignored).
-    const toolMatch = textBefore.match(/(^|\s)#([\w-]*)$/);
-    if (toolMatch) {
-      const query = toolMatch[2];
-      toolAnchorRef.current = cursorPos - query.length - 1;
-      setToolFilter(query);
-      setToolOpen(true);
-      setToolIndex(0);
-      if (!toolsLoaded) loadToolItems();
-    } else {
-      setToolOpen(false);
-      setToolFilter('');
-      toolAnchorRef.current = null;
-    }
   };
 
   // Paste an image straight into the composer. Uploaded immediately so the send
@@ -599,33 +390,6 @@ export function Chat() {
   };
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // Tools picker (#). Escape is handled even with an empty list so the
-    // "no tools available" state can still be dismissed.
-    if (toolPickerVisible) {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setToolOpen(false);
-        return;
-      }
-      if (flatTools.length > 0) {
-        if (e.key === 'ArrowDown') {
-          e.preventDefault();
-          setToolIndex(i => (i + 1) % flatTools.length);
-          return;
-        }
-        if (e.key === 'ArrowUp') {
-          e.preventDefault();
-          setToolIndex(i => (i - 1 + flatTools.length) % flatTools.length);
-          return;
-        }
-        if (e.key === 'Enter' || e.key === 'Tab') {
-          e.preventDefault();
-          attachTool(flatTools[Math.min(toolIndex, flatTools.length - 1)]);
-          return;
-        }
-      }
-    }
-
     // Context file/folder autocomplete
     if (contextOpen && filteredContextItems.length > 0) {
       if (e.key === 'ArrowDown') {
@@ -646,29 +410,6 @@ export function Chat() {
       if (e.key === 'Escape') {
         e.preventDefault();
         setContextOpen(false);
-        return;
-      }
-    }
-
-    if (mediaOpen && filteredMediaItems.length > 0) {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setMediaIndex(i => (i + 1) % filteredMediaItems.length);
-        return;
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setMediaIndex(i => (i - 1 + filteredMediaItems.length) % filteredMediaItems.length);
-        return;
-      }
-      if (e.key === 'Enter' || e.key === 'Tab') {
-        e.preventDefault();
-        insertMediaRef(filteredMediaItems[mediaIndex]);
-        return;
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setMediaOpen(false);
         return;
       }
     }
@@ -701,11 +442,9 @@ export function Chat() {
     }
   };
 
-  const [thinkingExpanded, setThinkingExpanded] = useState(false);
   const [activeThreadIds, setActiveThreadIds] = useState<Set<string>>(new Set());
   const [unreadThreadIds, setUnreadThreadIds] = useState<Set<string>>(new Set());
   const [threadStats, setThreadStats] = useState<ThreadStats | null>(null);
-  const balance = useOpenRouterBalance();
   const [compacting, setCompacting] = useState(false);
   const [showCompactConfirm, setShowCompactConfirm] = useState(false);
   const [members, setMembers] = useState<ThreadMember[]>([]);
@@ -744,8 +483,20 @@ export function Chat() {
   const todoExpandedListRef = useRef(todoExpandedList);
   todoExpandedListRef.current = todoExpandedList;
   const hadToolSinceLastTextRef = useRef(false);
-  const toolInputMapRef = useRef<Map<string, { endpoint?: string }>>(new Map());
   const loadThreadsRef = useRef<(() => Promise<void>) | undefined>(undefined);
+
+  // Reply-in-progress fallback. While the websocket is connected, agent_status
+  // and agent_completed events drive completion and nothing polls; the timer
+  // only runs while the socket is down. pollTargetRef remembers what is being
+  // waited on so a reconnect can do one catch-up read.
+  const pollTargetRef = useRef<{ threadId: string; sentMsgId: string } | null>(null);
+  const clearPollTimer = useCallback(() => {
+    if (pollingRef.current) { clearInterval(pollingRef.current); pollingRef.current = null; }
+  }, []);
+  const stopPolling = useCallback(() => {
+    pollTargetRef.current = null;
+    clearPollTimer();
+  }, [clearPollTimer]);
 
   // WebSocket handler
   const handleWSMessage = useCallback((msg: WSMessage) => {
@@ -829,34 +580,6 @@ export function Chat() {
       loadRoles();
     }
 
-    if (msg.type === 'context_updated') {
-      const fileId = payload?.file_id as string;
-      if (fileId) {
-        setContextDocumentRevisions(prev => ({ ...prev, [fileId]: (prev[fileId] || 0) + 1 }));
-      }
-    }
-
-    // An agent put something on the canvas. Opening it rearranges the screen,
-    // so only the chat being looked at gets that — another thread's preview is
-    // stored and appears when that chat is opened.
-    if (msg.type === 'canvas_open' && threadId) {
-      const documentId = payload?.document_id as string;
-      const url = payload?.url as string;
-      if (documentId) {
-        setCanvasDocument(threadId, documentId, payload?.title as string | undefined);
-        if (threadId === activeThreadRef.current) {
-          setThreadRoot(null);
-          setViewToggle('canvas', true);
-        }
-      } else if (url) {
-        setCanvasUrl(threadId, url, payload?.title as string | undefined);
-        if (threadId === activeThreadRef.current) {
-          setThreadRoot(null);
-          setViewToggle('canvas', true);
-        }
-      }
-    }
-
     // Track unread messages for non-active threads
     if (!isActiveThread && threadId) {
       if (msg.type === 'agent_status') {
@@ -871,14 +594,6 @@ export function Chat() {
     }
 
     if (!isActiveThread) return;
-
-    // Gateway/role thinking stream
-    if (msg.type === 'gateway_thinking') {
-      const text = payload?.text as string;
-      if (text) {
-        setThinkingText(prev => prev + text);
-      }
-    }
 
     // Agent lifecycle status events
     if (msg.type === 'agent_status') {
@@ -905,14 +620,15 @@ export function Chat() {
           setRoutingIndicator(null);
           break;
         case 'message_saved':
-          setThinkingText('');
           if (threadId) loadMessages(threadId);
           break;
         case 'done':
+          // Error/stop paths send only 'done'; clear teammates too or their
+          // bubbles (and isStreaming) would linger.
+          setSubAgentTasks([]);
           setThinking(false);
           setStreamActive(false);
           setWorkStatus(null);
-          setThinkingText('');
           setRoutingIndicator(null);
           setActiveAgentSlug(null);
           stopPolling();
@@ -941,17 +657,12 @@ export function Chat() {
           if (event.tool_name) {
             const detail = event.tool_input ? getToolDetail(event.tool_name!, event.tool_input) : '';
             const toolId = event.tool_id || `tool-${Date.now()}`;
-            let endpoint: string | undefined;
-            if (event.tool_name === 'call_tool' && event.tool_input) {
-              endpoint = (event.tool_input.endpoint as string) || undefined;
-              toolInputMapRef.current.set(toolId, { endpoint });
-            }
             setStreamingTools(prev => {
               const existing = prev.findIndex(t => t.id === toolId);
               if (existing >= 0) {
-                return prev.map((t, i) => i === existing ? { ...t, done: false, detail: detail || t.detail, endpoint: endpoint || t.endpoint } : t);
+                return prev.map((t, i) => i === existing ? { ...t, done: false, detail: detail || t.detail } : t);
               }
-              return [...prev, { name: event.tool_name!, id: toolId, done: false, detail, endpoint }];
+              return [...prev, { name: event.tool_name!, id: toolId, done: false, detail }];
             });
           }
           break;
@@ -962,40 +673,6 @@ export function Chat() {
             if (!event.tool_id && t.name === event.tool_name && !t.done) return { ...t, done: true };
             return t;
           }));
-          if (event.tool_output) {
-            try {
-              const parsed = JSON.parse(event.tool_output);
-              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                const toolUuid = parsed.__tool_uuid || event.tool_id;
-                const { __tool_uuid: _, ...withoutUuid } = parsed;
-                void _;
-
-                const storedInput = toolInputMapRef.current.get(event.tool_id || '');
-                const endpoint = storedInput?.endpoint;
-
-                if (withoutUuid.__widget) {
-                  const { __widget, ...rest } = withoutUuid;
-                  setStreamingWidgets(prev => [...prev, {
-                    type: __widget.type || 'json-viewer',
-                    title: __widget.title,
-                    tool_id: toolUuid,
-                    tool_name: event.tool_name,
-                    endpoint,
-                    data: rest,
-                  }]);
-                } else if (event.tool_name === 'call_tool') {
-                  const detected = detectBestWidget(withoutUuid);
-                  setStreamingWidgets(prev => [...prev, {
-                    type: detected,
-                    tool_id: toolUuid,
-                    tool_name: event.tool_name,
-                    endpoint,
-                    data: withoutUuid,
-                  }]);
-                }
-              }
-            } catch (e) { console.warn('tool_end: failed to parse tool output JSON:', e); }
-          }
           break;
         case 'result':
           if (event.total_cost_usd) {
@@ -1030,6 +707,7 @@ export function Chat() {
                 status: status as 'completed' | 'failed',
                 result_preview: (payload?.result_preview as string) || t.streaming_text || '',
                 cost_usd: (payload?.cost_usd as number) || 0,
+                message_id: (payload?.message_id as string) || undefined,
               }
             : t
         ));
@@ -1063,7 +741,7 @@ export function Chat() {
       }
       setTimeout(() => textareaRef.current?.focus(), 100);
     }
-  }, [resetStreaming, setCostInfo, appendStreamingText, setStreamingTools, setStreamingWidgets, setThinkingText, setThreads, setCanvasDocument, setCanvasUrl, setViewToggle]);
+  }, [resetStreaming, setCostInfo, appendStreamingText, setStreamingTools, setThreads, stopPolling]);
 
   const { connected: wsConnected } = useWebSocket({
     onMessage: handleWSMessage,
@@ -1103,11 +781,9 @@ export function Chat() {
     resetStreaming();
     setStreamActive(false);
     setSubAgentTasks([]);
-    setThinkingExpanded(false);
     setThinking(false);
     setWorkStatus(null);
     hadToolSinceLastTextRef.current = false;
-    toolInputMapRef.current.clear();
     stopPolling();
 
     setRoutingIndicator(null);
@@ -1164,10 +840,7 @@ export function Chat() {
       setThreadStats(null);
       setMembers([]);
     }
-  }, [activeThread, resetStreaming, setStreamingText, setStreamingTools]);
-
-  useEffect(() => {
-  }, [threadsCollapsed]);
+  }, [activeThread, resetStreaming, setStreamingText, setStreamingTools, stopPolling]);
 
   // Persist the composer draft per-thread so navigating away and back (which
   // unmounts this page) keeps whatever you'd typed. Restore on thread change,
@@ -1199,7 +872,7 @@ export function Chat() {
     }
   }, [messages, streamingText]);
 
-  // The composer is a real flex child, so tmux rows, queued messages,
+  // The composer is a real flex child, so queued messages,
   // attachments, and a growing draft all reserve their own height. When that
   // height changes, keep the latest message visible only if the user was
   // already reading at the bottom; do not yank someone away from older text.
@@ -1246,7 +919,7 @@ export function Chat() {
     } catch (e) { console.warn('loadThreads failed:', e); setThreads([]); }
   };
   loadThreadsRef.current = loadThreads;
-  const loadMessages = async (threadId: string) => { try { const data = await api.get<ChatMessage[]>(`/chat/threads/${threadId}/messages`); setMessages(data || []); } catch (e) { console.warn('loadMessages failed:', e); setMessages([]); } };
+  const loadMessages = async (threadId: string) => { try { const data = await api.getFresh<ChatMessage[]>(`/chat/threads/${threadId}/messages`); setMessages(data || []); } catch (e) { console.warn('loadMessages failed:', e); setMessages([]); } };
   const loadStats = async (threadId: string) => { try { const data = await api.get<ThreadStats>(`/chat/threads/${threadId}/stats`); setThreadStats(data); } catch (e) { console.warn('loadStats failed:', e); setThreadStats(null); } };
   const loadRoles = async () => { try { const data = await api.get<AgentRole[]>('/agent-roles?enabled=true'); setRoles(data || []); } catch (e) { console.warn('loadRoles failed:', e); setRoles([]); } };
   const loadMembers = async (threadId: string) => { try { const data = await threadMembers.list(threadId); setMembers(data || []); } catch (e) { console.warn('loadMembers failed:', e); setMembers([]); } };
@@ -1293,21 +966,6 @@ export function Chat() {
     } catch (err) { toast('error', err instanceof Error ? err.message : 'Failed to create thread'); }
   };
 
-  useEffect(() => {
-    if (!activeThread || !threads.some(thread => thread.id === activeThread)) return;
-    const raw = sessionStorage.getItem('openpaw_canvas_document_requested');
-    if (!raw) return;
-    try {
-      const requested = JSON.parse(raw) as { id?: string; title?: string };
-      if (!requested.id) return;
-      setCanvasDocument(activeThread, requested.id, requested.title);
-      setThreadRoot(null);
-      setViewToggle('canvas', true);
-      sessionStorage.removeItem('openpaw_canvas_document_requested');
-    } catch {
-      sessionStorage.removeItem('openpaw_canvas_document_requested');
-    }
-  }, [activeThread, threads, setCanvasDocument, setViewToggle]);
 
   useEffect(() => {
     const requested = () => {
@@ -1322,65 +980,80 @@ export function Chat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const stopPolling = () => {
-    if (pollingRef.current) { clearInterval(pollingRef.current); pollingRef.current = null; }
+  const finishTurn = (threadId: string) => {
+    resetStreaming();
+    setStreamActive(false);
+    setSubAgentTasks([]);
+    setThinking(false);
+    setWorkStatus(null);
+    setRoutingIndicator(null);
+    setActiveAgentSlug(null);
+    setActiveThreadIds(prev => { const next = new Set(prev); next.delete(threadId); return next; });
+    stopPolling();
+  };
+
+  const pollTick = async (threadId: string, sentMsgId: string) => {
+    try {
+      const [msgs, status] = await Promise.all([
+        api.get<ChatMessage[]>(`/chat/threads/${threadId}/messages`),
+        api.get<{ active: boolean }>(`/chat/threads/${threadId}/status`),
+      ]);
+      const latest = msgs || [];
+      setMessages(latest);
+
+      const hasAssistantReply = latest.some(m => m.role === 'assistant' && m.id !== sentMsgId);
+
+      if (status.active) {
+        setWorkStatus('Processing...');
+        setThinking(true);
+      } else if (hasAssistantReply) {
+        finishTurn(threadId);
+        loadThreads();
+      } else {
+        setWorkStatus(null);
+        setThinking(true);
+      }
+    } catch (e) { console.warn('polling tick failed:', e); }
+  };
+
+  const runPollTimer = (threadId: string, sentMsgId: string) => {
+    clearPollTimer();
+    let ticks = 0;
+    pollingRef.current = window.setInterval(() => {
+      ticks++;
+      // ~30 minutes at 2.5s: give up rather than poll forever.
+      if (ticks > 720) { finishTurn(threadId); return; }
+      void pollTick(threadId, sentMsgId);
+    }, 2500);
   };
 
   const startPolling = (threadId: string, sentMsgId: string) => {
-    stopPolling();
-    let ticks = 0;
-    const maxTicks = wsConnected ? 360 : 720;
-    const interval = wsConnected ? 10000 : 2500;
-    pollingRef.current = window.setInterval(async () => {
-      ticks++;
-      if (ticks > maxTicks) { resetStreaming(); setStreamActive(false); setThinking(false); setWorkStatus(null); setActiveThreadIds(prev => { const next = new Set(prev); next.delete(threadId); return next; }); stopPolling(); return; }
-      try {
-        const [msgs, status] = await Promise.all([
-          api.get<ChatMessage[]>(`/chat/threads/${threadId}/messages`),
-          api.get<{ active: boolean; work_order_status?: string; work_order_title?: string }>(`/chat/threads/${threadId}/status`),
-        ]);
-        const latest = msgs || [];
-        setMessages(latest);
-
-        const hasAssistantReply = latest.some(m => m.role === 'assistant' && m.id !== sentMsgId);
-
-        if (status.active) {
-          const label = status.work_order_status === 'in_progress'
-            ? `Building ${status.work_order_title || ''}...`
-            : 'Processing...';
-          setWorkStatus(label);
-          setThinking(true);
-        } else if (hasAssistantReply) {
-          resetStreaming();
-          setStreamActive(false);
-          setSubAgentTasks([]);
-          setThinking(false);
-          setWorkStatus(null);
-          setRoutingIndicator(null);
-          setActiveAgentSlug(null);
-          setActiveThreadIds(prev => { const next = new Set(prev); next.delete(threadId); return next; });
-          stopPolling();
-          loadThreads();
-        } else {
-          setWorkStatus(null);
-          setThinking(true);
-        }
-      } catch (e) { console.warn('polling tick failed:', e); }
-    }, interval);
+    pollTargetRef.current = { threadId, sentMsgId };
+    if (!wsConnected) runPollTimer(threadId, sentMsgId);
+    else clearPollTimer();
   };
+
+  useEffect(() => {
+    const target = pollTargetRef.current;
+    if (!target) return;
+    if (wsConnected) {
+      clearPollTimer();
+      // Events may have been missed while disconnected.
+      void pollTick(target.threadId, target.sentMsgId);
+    } else if (!pollingRef.current) {
+      runPollTimer(target.threadId, target.sentMsgId);
+    }
+  }, [wsConnected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // On load: check if active thread has ongoing work and resume polling
   useEffect(() => {
     if (!activeThread) return;
     const checkOngoing = async () => {
       try {
-        const status = await api.get<{ active: boolean; work_order_status?: string; work_order_title?: string }>(`/chat/threads/${activeThread}/status`);
+        const status = await api.get<{ active: boolean }>(`/chat/threads/${activeThread}/status`);
         if (status.active) {
           setThinking(true);
-          const label = status.work_order_status === 'in_progress'
-            ? `Building ${status.work_order_title || ''}...`
-            : 'Processing...';
-          setWorkStatus(label);
+          setWorkStatus('Processing...');
           setActiveThreadIds(prev => { const next = new Set(prev); next.add(activeThread); return next; });
           startPolling(activeThread, '');
         }
@@ -1407,17 +1080,12 @@ export function Chat() {
       attachments: pendingAttachments,
       images: pastedImages,
       directories: attachedDirectories,
-      tools: attachedTools,
-      canvasDocument: canvasEntry?.kind === 'document'
-        ? { id: canvasEntry.documentId, name: canvasEntry.title || 'Context document' }
-        : undefined,
     };
     setInput('');
     setAttachedContextFiles([]);
     setPendingAttachments([]);
     setPastedImages([]);
     setAttachedDirectories([]);
-    setAttachedTools([]);
     if (textareaRef.current) { textareaRef.current.style.height = 'auto'; }
     return snapshot;
   };
@@ -1431,8 +1099,7 @@ export function Chat() {
     const attachFiles = msg.attachments;
     const images = msg.images;
     const dirs = msg.directories;
-    const toolIds = msg.tools.map(t => t.id);
-    const hasAttachments = ctxFiles.length > 0 || attachFiles.length > 0 || dirs.length > 0 || images.length > 0 || !!msg.canvasDocument;
+    const hasAttachments = ctxFiles.length > 0 || attachFiles.length > 0 || dirs.length > 0 || images.length > 0;
 
     // Reset streaming state
     resetStreaming();
@@ -1440,7 +1107,6 @@ export function Chat() {
     setSubAgentTasks([]);
     setRoutingIndicator(null);
     hadToolSinceLastTextRef.current = false;
-    toolInputMapRef.current.clear();
 
     // Surface the pending state IMMEDIATELY — reading a large attached context
     // file can take a while and must not look frozen. Setting these before the
@@ -1469,10 +1135,6 @@ export function Chat() {
       if (contextParts.length > 0) content += contextParts.join('');
     }
 
-    if (msg.canvasDocument) {
-      content += `\n\n---\n**Open Context document in Canvas**\nDocument ID: ${msg.canvasDocument.id}\nName: ${msg.canvasDocument.name}\nThis is the document the user is currently working on beside the chat. Read its latest contents with \`read_context_document\` before discussing or changing it, and use \`update_context_document\` for requested edits.`;
-    }
-
     if (attachFiles.length > 0) {
       const attachParts: string[] = [];
       for (const file of attachFiles) {
@@ -1497,7 +1159,7 @@ export function Chat() {
     // Markdown *link* syntax, not image syntax: the chat renderer turns a link
     // whose href is an on-disk image path into an inline preview, and the same
     // text gives the agent a real path it can read — which is what makes this
-    // work identically for OpenRouter, Claude Code and Codex.
+    // work identically for every CLI engine.
     if (images.length > 0) {
       content += '\n\n---\n**Pasted image(s)** — read them from disk at these paths:';
       content += images.map(({ image }) => `\n\n[${image.name}](${image.path})`).join('');
@@ -1510,12 +1172,7 @@ export function Chat() {
     setWorkStatus('Preparing response...');
 
     try {
-      // `tools` is omitted entirely for plain text-only sends so the existing
-      // request shape is unchanged when nothing is attached.
-      const payload: { content: string; agent_role_slug: string; tools?: string[] } =
-        { content, agent_role_slug: agent };
-      if (toolIds.length > 0) payload.tools = toolIds;
-      const saved = await api.post<ChatMessage>(`/chat/threads/${threadId}/messages`, payload);
+      const saved = await api.post<ChatMessage>(`/chat/threads/${threadId}/messages`, { content, agent_role_slug: agent });
       setMessages(prev => prev.map(m => m.id === tempId ? saved : m));
       setSending(false);
       startPolling(threadId, saved.id);
@@ -1646,7 +1303,7 @@ export function Chat() {
   // Who is currently working. activeAgentSlug only arrives once the status
   // recovery request lands, which is a few seconds after re-opening an
   // in-progress chat — until then the last assistant message names the same
-  // agent, so use it rather than falling back to the Gateway and visibly
+  // agent, so use it rather than falling back to the default agent and visibly
   // swapping the avatar and name once the real answer shows up.
   const lastAssistantSlug = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -1659,10 +1316,8 @@ export function Chat() {
     (activeAgentSlug ? resolveMessageRole(roles, activeAgentSlug) : null) ??
     (lastAssistantSlug ? resolveMessageRole(roles, lastAssistantSlug) : null) ??
     activeRole;
-  // Provider-aware usage bar: CLI subscription providers (Claude Code / Codex) have
-  // no per-token cost and a 1M context window; OpenRouter uses the model's window.
-  const isSubscription = balance.subscription;
-  const ctxLimit = isSubscription ? CLI_CONTEXT_LIMIT : (threadStats?.context_limit_tokens ?? 0);
+  // Every engine is a local CLI: no per-token cost, 1M context window.
+  const ctxLimit = CLI_CONTEXT_LIMIT;
   const ctxUsed = threadStats?.context_used_tokens ?? 0;
   const ctxPct = ctxLimit > 0 ? ctxUsed / ctxLimit : 0;
 
@@ -1684,25 +1339,10 @@ export function Chat() {
           </>
         }
       />
-      <div ref={canvasRowRef} className="flex flex-1 overflow-hidden relative">
+      <div ref={chatRowRef} className="flex flex-1 overflow-hidden relative">
         <div className={`${showThreads ? 'translate-x-0' : '-translate-x-full md:translate-x-0'} ${threadsCollapsed ? 'md:w-0 md:border-r-0' : 'md:w-72 md:border-r'} absolute md:relative z-30 w-[85vw] max-w-72 h-full flex flex-col overflow-hidden border-r border-border-0 bg-surface-1 transition-all duration-200`}>
           <div className="p-3 space-y-2">
-            <div className="flex items-center gap-1.5">
-              <Button onClick={createThread} icon={<Plus className="w-4 h-4" />} className="flex-1" size="sm">New Chat</Button>
-              <button
-                onClick={() => setViewToggle('canvas', !canvas)}
-                aria-pressed={canvas}
-                className={`flex-shrink-0 p-2 rounded-lg border transition-colors cursor-pointer ${
-                  canvas
-                    ? 'border-accent-primary/40 bg-accent-muted text-accent-primary'
-                    : 'border-border-1 text-text-3 hover:text-text-1 hover:bg-surface-2'
-                }`}
-                title={canvas ? 'Close the canvas' : 'Open the canvas — preview a local server or file beside the chat'}
-                aria-label={canvas ? 'Close canvas' : 'Open canvas'}
-              >
-                <MonitorPlay className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
+            <Button onClick={createThread} icon={<Plus className="w-4 h-4" />} className="w-full" size="sm">New Chat</Button>
             <SearchBar value={search} onChange={(v) => { setSearch(v); setThreadPage(1); }} placeholder="Search chats..." />
             <div className="flex items-center gap-1 rounded-lg bg-surface-2 p-0.5" role="tablist">
               {([['all', 'All Chats'], ['pinned', 'Pinned']] as const).map(([key, label]) => (
@@ -1835,9 +1475,6 @@ export function Chat() {
             <>
               {threadStats && threadStats.message_count > 0 && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 md:px-4 py-1.5 border-b border-border-0 bg-surface-1/80 text-[11px] text-text-3">
-                  {!isSubscription && (
-                    <span className="flex items-center gap-1"><Coins className="w-3 h-3" aria-hidden="true" />${threadStats.total_cost_usd.toFixed(4)}</span>
-                  )}
                   {/* The lifetime token total and the context meter used to sit
                       here. Two unrelated numbers side by side read as one
                       broken stat ("1.6M used" next to "4k / 1.0M"), and the
@@ -1895,7 +1532,7 @@ export function Chat() {
                     </div>
                     <h2 className="text-xl font-bold text-text-0 mb-1.5">Start a conversation</h2>
                     <p className="text-sm text-text-3 max-w-sm mb-8">
-                      Ask anything, mention agents with <span className="text-text-1 font-medium">@</span>, attach files with <span className="text-text-1 font-medium">!!</span>, or reference media with <span className="text-text-1 font-medium">@@</span>
+                      Ask anything, mention agents with <span className="text-text-1 font-medium">@</span>, attach files with <span className="text-text-1 font-medium">!!</span>
                     </p>
                     {userRoles.length > 0 ? (
                       <div className="grid grid-cols-3 gap-2 max-w-xs w-full">
@@ -2003,10 +1640,23 @@ export function Chat() {
                       key={msg.id}
                       message={msg}
                       roles={roles}
-                      onRefresh={() => activeThread && loadMessages(activeThread)}
                       userAvatarPath={user?.avatar_path}
                       onReact={handleReaction}
-                      onOpenThread={canvas ? undefined : setThreadRoot}
+                      onOpenThread={setThreadRoot}
+                    />
+                  ))}
+                {/* Teammates brought in by the lead agent talk live in their own
+                    bubbles; each one hands off to its saved message once it loads. */}
+                {subAgentTasks
+                  .filter(t => t.status === 'started' || (!!t.message_id && !messages.some(m => m.id === t.message_id)))
+                  .map(t => (
+                    <StreamingMessage
+                      key={t.subagent_id}
+                      text={t.streaming_text || t.result_preview || ''}
+                      tools={[]}
+                      cost={null}
+                      role={roles.find(r => r.slug === t.agent_slug) || null}
+                      roles={roles}
                     />
                   ))}
                 {isStreaming && (
@@ -2016,13 +1666,11 @@ export function Chat() {
                     cost={costInfo}
                     role={thinkingRole || null}
                     roles={roles}
-                    widgets={streamingWidgets}
-                    subAgentTasks={subAgentTasks}
                   />
                 )}
                 {routingIndicator && !thinking && !isStreaming && (
                   <div className="flex items-start gap-3">
-                    <CompanionAvatar role={thinkingRole || null} active />
+                    <AgentAvatar role={thinkingRole || null} active />
                     <div className="min-w-0 pt-0.5">
                       {thinkingRole && (
                         <p className="mb-1 text-xs font-medium text-accent-primary">{thinkingRole.name}</p>
@@ -2036,28 +1684,17 @@ export function Chat() {
                 )}
                 {thinking && !isStreaming && (
                   <div className="flex gap-3">
-                    <CompanionAvatar role={thinkingRole || null} active />
+                    <AgentAvatar role={thinkingRole || null} active />
                     <div className="max-w-[85%] md:max-w-[75%]">
                       {thinkingRole && (
                         <p className="mb-1 px-1 text-xs font-medium text-accent-primary">{thinkingRole.name}</p>
                       )}
                       <div className="rounded-2xl rounded-bl-md px-4 py-3 bg-surface-2">
-                        <button
-                          onClick={() => thinkingText && setThinkingExpanded(!thinkingExpanded)}
-                          className="flex items-center gap-2 w-full cursor-pointer"
-                        >
+                        <div className="flex items-center gap-2 w-full">
                           <Loader2 className="w-4 h-4 text-accent-primary animate-spin flex-shrink-0" />
                           <span className="text-sm text-text-2 flex-1 text-left">{workStatus || 'Thinking...'}</span>
-                          {thinkingText && (
-                            <ChevronDown className={`w-3.5 h-3.5 text-text-3 transition-transform ${thinkingExpanded ? 'rotate-180' : ''}`} />
-                          )}
-                        </button>
-                      </div>
-                      {thinkingText && thinkingExpanded && (
-                        <div className="mt-1 rounded-xl bg-surface-2/70 border border-border-1 px-4 py-3 max-h-64 overflow-y-auto">
-                          <pre className="text-xs text-text-2 whitespace-pre-wrap font-mono leading-relaxed">{thinkingText}</pre>
                         </div>
-                      )}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -2086,86 +1723,6 @@ export function Chat() {
               ) : (
               <div ref={composerAreaRef} className="relative z-10 shrink-0 p-3 md:p-4 border-t border-white/[0.06] bg-black/40 backdrop-blur-xl">
                 <div className="max-w-[960px] mx-auto relative">
-                  <TmuxSessionCard threadId={activeThread} />
-                  {/* Services # autocomplete dropdown */}
-                  {/* Shown when there are matches, or when the workspace genuinely
-                      has no tools. A filter that matches nothing just closes,
-                      so typing "#5" in prose isn't interrupted. */}
-                  {toolPickerVisible && (
-                    <div className="absolute bottom-full left-0 right-0 mb-1 rounded-xl border border-border-1 bg-surface-1 shadow-xl shadow-black/20 overflow-hidden z-50 max-h-64 overflow-y-auto" role="listbox" aria-label="Attach services">
-                      {flatTools.length === 0 ? (
-                        <div className="px-4 py-3 text-sm text-text-3">
-                          No services available. Add services in Settings.
-                        </div>
-                      ) : (
-                        <>
-                          {workspaceTools.length > 0 && (
-                            <div className="px-4 py-1.5 text-[11px] font-semibold text-text-3 uppercase tracking-wider border-b border-border-0">
-                              Workspace Services
-                            </div>
-                          )}
-                          {workspaceTools.map((tool, i) => (
-                            <ToolPickerRow
-                              key={tool.id}
-                              tool={tool}
-                              selected={i === toolIndex}
-                              onSelect={() => attachTool(tool)}
-                            />
-                          ))}
-                          {globalTools.length > 0 && (
-                            <div className="px-4 py-1.5 text-[11px] font-semibold text-text-3 uppercase tracking-wider border-b border-border-0 border-t">
-                              Global Services
-                            </div>
-                          )}
-                          {globalTools.map((tool, i) => (
-                            <ToolPickerRow
-                              key={tool.id}
-                              tool={tool}
-                              selected={workspaceTools.length + i === toolIndex}
-                              onSelect={() => attachTool(tool)}
-                            />
-                          ))}
-                        </>
-                      )}
-                    </div>
-                  )}
-                  {/* Media @@ autocomplete dropdown */}
-                  {mediaOpen && filteredMediaItems.length > 0 && (
-                    <div className="absolute bottom-full left-0 right-0 mb-1 rounded-xl border border-border-1 bg-surface-1 shadow-xl shadow-black/20 overflow-hidden z-50 max-h-64 overflow-y-auto" role="listbox" aria-label="Media library">
-                      <div className="px-4 py-1.5 text-[11px] font-semibold text-text-3 uppercase tracking-wider border-b border-border-0">
-                        Media Library
-                      </div>
-                      {filteredMediaItems.map((item, i) => (
-                        <button
-                          key={item.id}
-                          role="option"
-                          aria-selected={i === mediaIndex}
-                          onClick={() => insertMediaRef(item)}
-                          className={`w-full flex items-center gap-3 px-4 py-2 text-left transition-colors cursor-pointer ${
-                            i === mediaIndex ? 'bg-accent-muted' : 'hover:bg-surface-2'
-                          }`}
-                        >
-                          <div className="w-10 h-10 rounded-md overflow-hidden flex-shrink-0 bg-surface-2">
-                            <img
-                              src={mediaApi.fileUrl(item.id)}
-                              alt=""
-                              className="w-full h-full object-cover"
-                              loading="lazy"
-                            />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm font-medium text-text-0 truncate">
-                              {item.prompt || item.filename || 'Untitled'}
-                            </p>
-                            <p className="text-xs text-text-3 truncate">
-                              {item.source_model} &middot; {item.width}x{item.height}
-                            </p>
-                          </div>
-                          <ImageIcon className="w-4 h-4 text-text-3 flex-shrink-0" />
-                        </button>
-                      ))}
-                    </div>
-                  )}
                   {/* Context file/folder !! autocomplete dropdown */}
                   {contextOpen && filteredContextItems.length > 0 && (
                     <div className="absolute bottom-full left-0 right-0 mb-1 rounded-xl border border-border-1 bg-surface-1 shadow-xl shadow-black/20 overflow-hidden z-50 max-h-64 overflow-y-auto" role="listbox" aria-label="Context files">
@@ -2235,7 +1792,7 @@ export function Chat() {
                       {threadQueue.map((q, i) => {
                         const extras =
                           q.contextFiles.length + q.attachments.length + q.images.length +
-                          q.directories.length + q.tools.length;
+                          q.directories.length;
                         return (
                           <div
                             key={q.id}
@@ -2311,23 +1868,9 @@ export function Chat() {
                   )}
 
                   {/* Pending attachments / context files strip */}
-                  {(pendingAttachments.length > 0 || attachedContextFiles.length > 0 || attachedDirectories.length > 0 || attachedTools.length > 0) && (
+                  {(pendingAttachments.length > 0 || attachedContextFiles.length > 0 || attachedDirectories.length > 0) && (
                     // Same quarter-height lift, scaled to the ~26px chips.
                     <div className="relative z-10 flex flex-wrap gap-1.5 px-3 -mt-1.5 mb-1">
-                      {attachedTools.map(tool => (
-                        <span key={`tool-${tool.id}`} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent-muted text-accent-text text-xs font-medium">
-                          <Wrench className="w-3 h-3" />
-                          {tool.name}
-                          <button
-                            onClick={() => setAttachedTools(prev => prev.filter(t => t.id !== tool.id))}
-                            className="ml-0.5 hover:text-red-400 cursor-pointer"
-                            aria-label={`Remove ${tool.name}`}
-                            title={`Remove ${tool.name}`}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </span>
-                      ))}
                       {attachedContextFiles.map(cf => (
                         <span key={`ctx-${cf.id}`} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent-muted text-accent-text text-xs font-medium">
                           <FileText className="w-3 h-3" />
@@ -2409,11 +1952,7 @@ export function Chat() {
                   >
                     <span className="font-medium text-text-2">@</span> agents
                     <span aria-hidden="true"> · </span>
-                    <span className="font-medium text-text-2">#</span> services
-                    <span aria-hidden="true"> · </span>
                     <span className="font-medium text-text-2">!!</span> context
-                    <span aria-hidden="true"> · </span>
-                    <span className="font-medium text-text-2">@@</span> media
                   </div>
                   <div className="flex items-center justify-between px-3 pb-2.5 pt-1">
                     <div className="flex items-center gap-1">
@@ -2501,14 +2040,14 @@ export function Chat() {
             </div>
           )}
         </div>
-        {threadRoot && !canvas && (
+        {threadRoot && (
           <>
             <div className="hidden md:block">
               <SplitDivider
                 direction="horizontal"
                 label="Resize thread panel"
                 onDrag={(delta) => {
-                  const availableWidth = canvasRowRef.current?.clientWidth || window.innerWidth;
+                  const availableWidth = chatRowRef.current?.clientWidth || window.innerWidth;
                   const maxWidth = Math.max(
                     THREAD_PANEL_MIN_WIDTH,
                     Math.min(THREAD_PANEL_MAX_WIDTH, availableWidth - THREAD_PANEL_MIN_WIDTH),
@@ -2579,7 +2118,7 @@ export function Chat() {
                           ) : members.map(m => (
                             <div key={m.agent_role_slug} className="group flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-surface-2 transition-colors">
                               <button
-                                onClick={() => chatNavigate(m.agent_role_slug === 'builder' ? '/agents/gateway' : `/agents/${m.agent_role_slug}`)}
+                                onClick={() => chatNavigate(`/agents/${m.agent_role_slug}`)}
                                 className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer text-left"
                                 title={`Edit ${m.name}`}
                               >
@@ -2745,38 +2284,6 @@ export function Chat() {
                   </div>
                 </>
               )}
-            </div>
-          </>
-        )}
-        {canvas && !threadRoot && (
-          <>
-            {/* Only on a wide screen is this a split. On a phone the canvas
-                covers the conversation instead — half of each would be too
-                little of either. */}
-            <div className="hidden md:block">
-              <SplitDivider
-                direction="horizontal"
-                onDrag={(delta) => {
-                  const total = canvasRowRef.current?.clientWidth || 0;
-                  if (!total) return;
-                  setCanvasWidthPct(pct => Math.min(80, Math.max(20, pct - (delta / total) * 100)));
-                }}
-              />
-            </div>
-            {/* The width rides in on a custom property so it only applies from
-                md up — on a phone the pane is absolutely positioned and an
-                explicit width would fight inset-0. */}
-            <div
-              className="absolute inset-0 z-30 md:relative md:inset-auto md:z-auto md:w-[var(--canvas-w)] md:border-l border-border-0 flex flex-col"
-              style={{ '--canvas-w': `${canvasWidthPct}%` } as React.CSSProperties}
-            >
-              <CanvasPanel
-                entry={canvasEntry}
-                onUrlChange={(url) => activeThread && setCanvasUrl(activeThread, url)}
-                onClose={() => setViewToggle('canvas', false)}
-                onOpenContext={() => chatNavigate('/knowledge-base')}
-                documentRevision={canvasEntry?.kind === 'document' ? contextDocumentRevisions[canvasEntry.documentId] : 0}
-              />
             </div>
           </>
         )}

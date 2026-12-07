@@ -1,8 +1,7 @@
-import { Outlet, useLocation } from 'react-router';
+import { Outlet } from 'react-router';
 import { Sidebar } from './Sidebar';
 import { BottomNav } from './BottomNav';
 import { BackgroundImage } from './BackgroundImage';
-import { ChatCompanionActivity } from './companion/ChatCompanionActivity';
 import { ActivityDock } from './ActivityDock';
 import { ViewTogglesProvider } from '../contexts/ViewTogglesContext';
 import { useViewToggles } from '../contexts/viewToggles';
@@ -12,10 +11,7 @@ import { CommandPalette } from './CommandPalette';
 
 function LayoutInner() {
   const { sidebar, toggle } = useViewToggles();
-  const location = useLocation();
   useAppViewport();
-  // Companions live only on the chat screen so they aren't a distraction elsewhere.
-  const onChat = location.pathname === '/chat' || location.pathname.startsWith('/chat/');
 
   return (
     <div className="flex op-app-shell bg-surface-0 overflow-hidden relative">
@@ -31,7 +27,6 @@ function LayoutInner() {
         <Outlet />
       </main>
       <BottomNav />
-      {onChat && <ChatCompanionActivity />}
       <ActivityDock />
       <CommandPalette />
     </div>

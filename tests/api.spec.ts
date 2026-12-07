@@ -53,6 +53,13 @@ test.describe('API endpoints', () => {
     expect(body.needs_setup).toBe(false);
   });
 
+  test('GET /api/v1/agent-roles includes the seeded staff', async ({ baseURL }) => {
+    const res = await fetch(`${baseURL}/api/v1/agent-roles`, { headers: authHeaders() });
+    expect(res.ok).toBeTruthy();
+    const slugs = (await res.json()).map((r: { slug: string }) => r.slug);
+    for (const slug of ['chief', 'scout', 'critic', 'foreman']) expect(slugs).toContain(slug);
+  });
+
   test('GET /api/v1/auth/me returns current user', async ({ baseURL }) => {
     const res = await fetch(`${baseURL}/api/v1/auth/me`, { headers: authHeaders() });
     expect(res.ok).toBeTruthy();
@@ -79,11 +86,6 @@ test.describe('API endpoints', () => {
     expect(thread.id).toBeDefined();
   });
 
-  test('GET /api/v1/tools returns list', async ({ baseURL }) => {
-    const res = await fetch(`${baseURL}/api/v1/tools`, { headers: authHeaders() });
-    expect(res.ok).toBeTruthy();
-  });
-
   test('GET /api/v1/agent-roles returns roles', async ({ baseURL }) => {
     const res = await fetch(`${baseURL}/api/v1/agent-roles`, { headers: authHeaders() });
     expect(res.ok).toBeTruthy();
@@ -108,21 +110,11 @@ test.describe('API endpoints', () => {
     expect(Array.isArray(body.logs)).toBeTruthy();
   });
 
-  test('GET /api/v1/skills returns list', async ({ baseURL }) => {
-    const res = await fetch(`${baseURL}/api/v1/skills`, { headers: authHeaders() });
-    expect(res.ok).toBeTruthy();
-  });
-
   test('GET /api/v1/schedules returns list', async ({ baseURL }) => {
     const res = await fetch(`${baseURL}/api/v1/schedules`, { headers: authHeaders() });
     expect(res.ok).toBeTruthy();
     const schedules = await res.json();
     expect(Array.isArray(schedules)).toBeTruthy();
-  });
-
-  test('GET /api/v1/secrets returns list', async ({ baseURL }) => {
-    const res = await fetch(`${baseURL}/api/v1/secrets`, { headers: authHeaders() });
-    expect(res.ok).toBeTruthy();
   });
 
   test('GET /api/v1/system/health returns ok', async ({ baseURL }) => {
@@ -137,145 +129,7 @@ test.describe('API endpoints', () => {
 
   // --- Secrets CRUD ---
 
-  test('POST /api/v1/secrets creates a secret', async ({ baseURL }) => {
-    const res = await fetch(`${baseURL}/api/v1/secrets`, {
-      method: 'POST',
-      headers: postHeaders(),
-      body: JSON.stringify({ name: 'API_E2E_SECRET', value: 'testvalue123' }),
-    });
-    expect(res.ok).toBeTruthy();
-    const secret = await res.json();
-    expect(secret.id).toBeDefined();
-    expect(secret.name).toBe('API_E2E_SECRET');
-
-    // Cleanup
-    await fetch(`${baseURL}/api/v1/secrets/${secret.id}`, {
-      method: 'DELETE',
-      headers: postHeaders(),
-    });
-  });
-
-  test('DELETE /api/v1/secrets/:id deletes a secret', async ({ baseURL }) => {
-    const createRes = await fetch(`${baseURL}/api/v1/secrets`, {
-      method: 'POST',
-      headers: postHeaders(),
-      body: JSON.stringify({ name: 'API_DELETE_SECRET', value: 'todelete' }),
-    });
-    const secret = await createRes.json();
-
-    const res = await fetch(`${baseURL}/api/v1/secrets/${secret.id}`, {
-      method: 'DELETE',
-      headers: postHeaders(),
-    });
-    expect(res.ok).toBeTruthy();
-  });
-
-  test('POST /api/v1/secrets with empty body returns 400', async ({ baseURL }) => {
-    const res = await fetch(`${baseURL}/api/v1/secrets`, {
-      method: 'POST',
-      headers: postHeaders(),
-      body: JSON.stringify({}),
-    });
-    expect(res.status).toBe(400);
-  });
-
-  test('DELETE /api/v1/secrets/nonexistent-uuid returns 404', async ({ baseURL }) => {
-    const res = await fetch(`${baseURL}/api/v1/secrets/00000000-0000-0000-0000-000000000000`, {
-      method: 'DELETE',
-      headers: postHeaders(),
-    });
-    expect(res.status).toBe(404);
-  });
-
   // --- Skills CRUD ---
-
-  test('POST /api/v1/skills creates a skill', async ({ baseURL }) => {
-    const res = await fetch(`${baseURL}/api/v1/skills`, {
-      method: 'POST',
-      headers: postHeaders(),
-      body: JSON.stringify({ name: 'api-e2e-skill', content: '# Test skill' }),
-    });
-    expect(res.ok).toBeTruthy();
-    const skill = await res.json();
-    expect(skill.name).toBe('api-e2e-skill');
-
-    // Cleanup
-    await fetch(`${baseURL}/api/v1/skills/api-e2e-skill`, {
-      method: 'DELETE',
-      headers: postHeaders(),
-    });
-  });
-
-  test('GET /api/v1/skills/:name returns skill content', async ({ baseURL }) => {
-    // Create first
-    await fetch(`${baseURL}/api/v1/skills`, {
-      method: 'POST',
-      headers: postHeaders(),
-      body: JSON.stringify({ name: 'api-e2e-skill', content: '# Test skill' }),
-    });
-
-    const res = await fetch(`${baseURL}/api/v1/skills/api-e2e-skill`, {
-      headers: authHeaders(),
-    });
-    expect(res.ok).toBeTruthy();
-    const skill = await res.json();
-    expect(skill.name).toBe('api-e2e-skill');
-    expect(skill.content).toContain('# Test skill');
-
-    // Cleanup
-    await fetch(`${baseURL}/api/v1/skills/api-e2e-skill`, {
-      method: 'DELETE',
-      headers: postHeaders(),
-    });
-  });
-
-  test('PUT /api/v1/skills/:name updates skill content', async ({ baseURL }) => {
-    // Create first
-    await fetch(`${baseURL}/api/v1/skills`, {
-      method: 'POST',
-      headers: postHeaders(),
-      body: JSON.stringify({ name: 'api-e2e-skill', content: '# Test skill' }),
-    });
-
-    const res = await fetch(`${baseURL}/api/v1/skills/api-e2e-skill`, {
-      method: 'PUT',
-      headers: postHeaders(),
-      body: JSON.stringify({ content: '# Updated' }),
-    });
-    expect(res.ok).toBeTruthy();
-    const skill = await res.json();
-    expect(skill.content).toContain('# Updated');
-
-    // Cleanup
-    await fetch(`${baseURL}/api/v1/skills/api-e2e-skill`, {
-      method: 'DELETE',
-      headers: postHeaders(),
-    });
-  });
-
-  test('DELETE /api/v1/skills/:name deletes a skill', async ({ baseURL }) => {
-    // Create first
-    await fetch(`${baseURL}/api/v1/skills`, {
-      method: 'POST',
-      headers: postHeaders(),
-      body: JSON.stringify({ name: 'api-e2e-skill', content: '# Test skill' }),
-    });
-
-    const res = await fetch(`${baseURL}/api/v1/skills/api-e2e-skill`, {
-      method: 'DELETE',
-      headers: postHeaders(),
-    });
-    expect(res.ok).toBeTruthy();
-  });
-
-  test('POST /api/v1/skills with empty name returns 400', async ({ baseURL }) => {
-    const res = await fetch(`${baseURL}/api/v1/skills`, {
-      method: 'POST',
-      headers: postHeaders(),
-      body: JSON.stringify({ name: '', content: '# Test' }),
-    });
-    expect(res.status).toBe(400);
-  });
 
   // --- Schedules CRUD ---
 
@@ -297,7 +151,7 @@ test.describe('API endpoints', () => {
       headers: postHeaders(),
       body: JSON.stringify({
         name: 'API E2E Schedule',
-        cron_expr: '0 * * * *',
+        cron_expr: '0 0 0 1 * *',
         type: 'prompt',
         agent_role_slug: agentSlug,
         prompt_content: 'Hello from E2E test',
@@ -316,6 +170,22 @@ test.describe('API endpoints', () => {
     });
   });
 
+  test('POST /api/v1/schedules normalizes 5-field cron and rejects garbage', async ({ baseURL }) => {
+    const post = (cron_expr: string) => fetch(`${baseURL}/api/v1/schedules`, {
+      method: 'POST',
+      headers: postHeaders(),
+      body: JSON.stringify({
+        name: 'API E2E Cron', cron_expr, agent_role_slug: 'scout', prompt_content: 'Hello from E2E test',
+      }),
+    });
+    const ok = await post('0 0 1 1 *');
+    expect(ok.status).toBe(201);
+    const created = await ok.json();
+    expect(created.cron_expr).toBe('0 0 0 1 1 *');
+    await fetch(`${baseURL}/api/v1/schedules/${created.id}`, { method: 'DELETE', headers: postHeaders() });
+    expect((await post('not a cron')).status).toBe(400);
+  });
+
   test('POST /api/v1/schedules/:id/toggle toggles a schedule', async ({ baseURL }) => {
     const rolesRes = await fetch(`${baseURL}/api/v1/agent-roles?enabled=true`, {
       headers: authHeaders(),
@@ -332,7 +202,7 @@ test.describe('API endpoints', () => {
       headers: postHeaders(),
       body: JSON.stringify({
         name: 'API E2E Toggle Schedule',
-        cron_expr: '0 * * * *',
+        cron_expr: '0 0 0 1 * *',
         type: 'prompt',
         agent_role_slug: agentSlug,
         prompt_content: 'Toggle test',
@@ -372,7 +242,7 @@ test.describe('API endpoints', () => {
       headers: postHeaders(),
       body: JSON.stringify({
         name: 'API E2E Delete Schedule',
-        cron_expr: '0 * * * *',
+        cron_expr: '0 0 0 1 * *',
         type: 'prompt',
         agent_role_slug: agentSlug,
         prompt_content: 'Delete test',
@@ -407,7 +277,7 @@ test.describe('API endpoints', () => {
     });
   });
 
-  test('POST /api/v1/agent-roles/:slug/toggle toggles an agent role', async ({ baseURL }) => {
+  test('PUT /api/v1/agent-roles/:slug/toggle toggles an agent role', async ({ baseURL }) => {
     const createRes = await fetch(`${baseURL}/api/v1/agent-roles`, {
       method: 'POST',
       headers: postHeaders(),
@@ -416,7 +286,7 @@ test.describe('API endpoints', () => {
     const role = await createRes.json();
 
     const res = await fetch(`${baseURL}/api/v1/agent-roles/${role.slug}/toggle`, {
-      method: 'POST',
+      method: 'PUT',
       headers: postHeaders(),
     });
     expect(res.ok).toBeTruthy();

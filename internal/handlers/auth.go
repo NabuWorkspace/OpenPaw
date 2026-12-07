@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -336,6 +335,8 @@ type SetupHandler struct {
 	auth      *auth.Service
 	providers *llm.ProviderRouter
 	dataDir   string
+	// OnSeeded registers freshly seeded schedules (the morning brief) without a restart.
+	OnSeeded func()
 }
 
 func NewSetupHandler(db *database.DB, authService *auth.Service, providers *llm.ProviderRouter, dataDir string) *SetupHandler {
@@ -425,6 +426,9 @@ func (h *SetupHandler) Init(w http.ResponseWriter, r *http.Request) {
 
 	// Seed the starter staff
 	agents.SeedPresetRoles(h.db, h.dataDir, req.EnabledRoles)
+	if h.OnSeeded != nil {
+		h.OnSeeded()
+	}
 
 	token, err := h.auth.GenerateToken(id, req.Username)
 	if err != nil {
@@ -501,26 +505,7 @@ func (h *SetupHandler) Personalize(w http.ResponseWriter, r *http.Request) {
 		os.WriteFile(filepath.Join(dir, agents.FileUser), []byte("## What I want from my staff\n\n"+goal+"\n"), 0644)
 	}
 
-	var provider llm.Provider
-	if h.providers != nil {
-		provider = h.providers.Utility()
-	}
-	if provider != nil {
-		soulPrompt := fmt.Sprintf(
-			"Write a short personality file (SOUL.md) for %q, the user's AI chief of staff who runs a small team of specialist agents. "+
-				"Include an emoji, a one-word vibe, and 3-4 bullets about personality and speaking style. Under 15 lines of markdown.",
-			name,
-		)
-		if goal != "" {
-			soulPrompt += "\n\nThe user wants this from their staff: " + goal
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
-		defer cancel()
-		soul, _, err := provider.RunOneShot(ctx, provider.ResolveModel("haiku", llm.ModelHaiku), "You write concise AI personality profiles.", soulPrompt)
-		if err == nil && strings.TrimSpace(soul) != "" {
-			os.WriteFile(filepath.Join(dir, agents.FileSoul), []byte(strings.TrimSpace(soul)), 0644)
-		}
-	}
-
+	// The seeded SOUL.md is hand-written and name-agnostic, so keep it; an
+	// LLM rewrite here cost ~17s of setup spinner for a worse result.
 	writeJSON(w, http.StatusOK, map[string]string{"message": "personalization complete"})
 }

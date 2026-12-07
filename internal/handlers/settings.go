@@ -3,13 +3,8 @@ package handlers
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"os"
-	"path/filepath"
-	"strings"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/openpaw/openpaw/internal/agents"
 	"github.com/openpaw/openpaw/internal/database"
@@ -254,7 +249,7 @@ func (h *SettingsHandler) AvailableModels(w http.ResponseWriter, r *http.Request
 }
 
 // GetLLMProvider returns the active LLM provider and the status of every
-// registered provider (OpenRouter key state, CLI availability + auth).
+// registered CLI provider (availability + auth).
 func (h *SettingsHandler) GetLLMProvider(w http.ResponseWriter, r *http.Request) {
 	active := llm.ProviderClaudeCode
 	statuses := map[string]interface{}{}
@@ -277,8 +272,8 @@ func (h *SettingsHandler) GetLLMProvider(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-// UpdateLLMProvider switches the active LLM provider. OpenRouter is always a
-// valid target; CLI providers must be installed (and logged in) first.
+// UpdateLLMProvider switches the active engine. The CLI must be installed (and
+// logged in) first.
 func (h *SettingsHandler) UpdateLLMProvider(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Provider string `json:"provider"`
@@ -320,86 +315,6 @@ func (h *SettingsHandler) UpdateLLMProvider(w http.ResponseWriter, r *http.Reque
 	h.db.LogAudit(userID, "llm_provider_updated", "settings", "settings", "llm_provider", req.Provider)
 
 	h.GetLLMProvider(w, r)
-}
-
-func (h *SettingsHandler) UploadBackground(w http.ResponseWriter, r *http.Request) {
-	r.ParseMultipartForm(5 << 20)
-
-	file, header, err := r.FormFile("background")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "background file required")
-		return
-	}
-	defer file.Close()
-
-	ct := header.Header.Get("Content-Type")
-	var ext string
-	switch {
-	case strings.HasPrefix(ct, "image/png"):
-		ext = ".png"
-	case strings.HasPrefix(ct, "image/jpeg"):
-		ext = ".jpg"
-	case strings.HasPrefix(ct, "image/webp"):
-		ext = ".webp"
-	default:
-		writeError(w, http.StatusBadRequest, "background must be PNG, JPEG, or WebP")
-		return
-	}
-
-	if !validateImageMagicBytes(file, ext) {
-		writeError(w, http.StatusBadRequest, "file content does not match declared type")
-		return
-	}
-
-	bgDir := filepath.Join(h.dataDir, "backgrounds")
-	os.MkdirAll(bgDir, 0755)
-
-	filename := fmt.Sprintf("%s%s", uuid.New().String(), ext)
-	destPath := filepath.Join(bgDir, filename)
-
-	dest, err := os.Create(destPath)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to save background")
-		return
-	}
-	defer dest.Close()
-
-	if _, err := io.Copy(dest, file); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to write background")
-		return
-	}
-
-	bgURL := "/api/v1/uploads/backgrounds/" + filename
-
-	userID := middleware.GetUserID(r.Context())
-	h.db.LogAudit(userID, "background_uploaded", "settings", "settings", "background", "")
-
-	writeJSON(w, http.StatusOK, map[string]string{"url": bgURL})
-}
-
-func (h *SettingsHandler) DeleteBackground(w http.ResponseWriter, r *http.Request) {
-	bgDir := filepath.Join(h.dataDir, "backgrounds")
-	entries, err := os.ReadDir(bgDir)
-	if err == nil {
-		for _, e := range entries {
-			os.Remove(filepath.Join(bgDir, e.Name()))
-		}
-	}
-
-	userID := middleware.GetUserID(r.Context())
-	h.db.LogAudit(userID, "background_deleted", "settings", "settings", "background", "")
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
-func (h *SettingsHandler) ServeBackground(w http.ResponseWriter, r *http.Request) {
-	filename := chi.URLParam(r, "filename")
-	if filename == "" || strings.Contains(filename, "..") || strings.Contains(filename, "/") {
-		http.NotFound(w, r)
-		return
-	}
-	bgPath := filepath.Join(h.dataDir, "backgrounds", filename)
-	http.ServeFile(w, r, bgPath)
 }
 
 func (h *SettingsHandler) GetGeneral(w http.ResponseWriter, r *http.Request) {
