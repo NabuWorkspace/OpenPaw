@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -19,6 +20,8 @@ const (
 	maxConcurrentSubAg = 5
 	subAgentMaxTurns   = 10
 	subAgentTimeoutMin = 10
+	// Hermes does long remote jobs (write and publish a post), so it gets longer.
+	remoteTimeoutMin = 30
 )
 
 // delegateAgentInfo holds info about an agent available for delegation.
@@ -209,6 +212,11 @@ func (m *Manager) makeDelegateTaskHandler(threadID, parentSlug string) llm.ToolH
 						"UPDATE subagent_tasks SET status = 'failed', error = ?, completed_at = ? WHERE id = ?",
 						err.Error(), completedAt, subAgentID,
 					)
+					// In the background nobody is waiting on the result, so say
+					// so in the room. A user Stop cancels runCtx and stays quiet.
+					if bgID != "" && runCtx.Err() == nil {
+						taskResult.MessageID = m.postTeammateMessage(threadID, agentSlug, &subAgentResult{text: "I couldn't finish this one: " + err.Error() + "."})
+					}
 				} else {
 					taskResult.Status = "completed"
 					taskResult.Result = result.text
@@ -317,7 +325,11 @@ func (m *Manager) roleChatSubAgent(ctx context.Context, agentSlug, task, threadI
 	systemPrompt += fmt.Sprintf("\n\nCurrent time: %s", time.Now().Format("Monday, January 2, 2006 at 3:04 PM MST"))
 
 	// Sub-agent timeout
-	subCtx, cancel := context.WithTimeout(llm.WithNested(ctx), time.Duration(subAgentTimeoutMin)*time.Minute)
+	timeoutMin := subAgentTimeoutMin
+	if providerName == llm.ProviderHermes {
+		timeoutMin = remoteTimeoutMin
+	}
+	subCtx, cancel := context.WithTimeout(llm.WithNested(ctx), time.Duration(timeoutMin)*time.Minute)
 	defer cancel()
 
 	provider := m.ProviderFor(providerName)
@@ -352,6 +364,16 @@ func (m *Manager) roleChatSubAgent(ctx context.Context, agentSlug, task, threadI
 	result, err := provider.RunAgentLoop(subCtx, cfg, task)
 	if err != nil {
 		return nil, fmt.Errorf("sub-agent %s failed: %w", agentSlug, err)
+	}
+	// Engines report a cancelled run as a result, not an error. Counting that
+	// (or an empty reply) as done would drop the teammate silently.
+	switch {
+	case errors.Is(subCtx.Err(), context.DeadlineExceeded):
+		return nil, fmt.Errorf("ran out of time after %d minutes", timeoutMin)
+	case subCtx.Err() != nil || result.StopReason == "cancelled":
+		return nil, fmt.Errorf("the run was stopped before a reply came back")
+	case strings.TrimSpace(result.Text) == "":
+		return nil, fmt.Errorf("the run ended without a reply")
 	}
 
 	return &subAgentResult{
