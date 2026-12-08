@@ -260,9 +260,10 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 	systemPrompt += "\n\n---\n\n" + m.buildWorkspacePromptSection(provider.Name(), wsID)
 
 	cfg := llm.AgentConfig{
-		Model:   resolvedModel,
-		System:  systemPrompt,
-		History: historyMsgs,
+		Model:    resolvedModel,
+		System:   systemPrompt,
+		History:  historyMsgs,
+		Attended: threadID != "" && !isUnattended(ctx),
 		OnEvent: func(ev StreamEvent) {
 			if ev.Type == EventToolStart {
 				collector.TrackToolStart(ev.ToolName, ev.ToolID, ev.ToolInput)
@@ -288,6 +289,8 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 				m.UpdateStreamTool(threadID, StreamTool{Name: ev.ToolName, ID: ev.ToolID, Done: false})
 			case EventToolEnd:
 				m.UpdateStreamTool(threadID, StreamTool{Name: ev.ToolName, ID: ev.ToolID, Done: true})
+			case llm.EventApproval, llm.EventApprovalDone:
+				m.SetStreamApproval(threadID, ev.Approval, ev.Type == llm.EventApproval)
 			}
 			m.broadcast("agent_stream", map[string]interface{}{
 				"thread_id":       threadID,

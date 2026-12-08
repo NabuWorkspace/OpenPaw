@@ -24,6 +24,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useWebSocket } from '../lib/useWebSocket';
 import { timeAgo, getToolDetail, resolveMessageRole } from '../lib/chatUtils';
 import { MessageBubble, StreamingMessage, AgentAvatar } from '../components/chat/MessageBubbles';
+import { ApprovalCard, type PendingApproval } from '../components/chat/ApprovalCard';
 import { MessageThreadPanel } from '../components/chat/MessageThreadPanel';
 import { SplitDivider } from '../components/chat/SplitDivider';
 import { useThreadList } from '../hooks/useThreadList';
@@ -142,6 +143,7 @@ export function Chat() {
   const [sending, setSending] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [streamActive, setStreamActive] = useState(false);
+  const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [workStatus, setWorkStatus] = useState<string | null>(null);
   const [roles, setRoles] = useState<AgentRole[]>([]);
   const pollingRef = useRef<number | null>(null);
@@ -472,6 +474,7 @@ export function Chat() {
           setSubAgentTasks([]);
           setThinking(false);
           setStreamActive(false);
+          setPendingApproval(null);
           setWorkStatus(null);
           setRoutingIndicator(null);
           setActiveAgentSlug(null);
@@ -490,6 +493,12 @@ export function Chat() {
       setThinking(false);
       setStreamActive(true);
       switch (event.type) {
+        case 'approval':
+          if (event.approval) setPendingApproval(event.approval);
+          break;
+        case 'approval_done':
+          setPendingApproval(null);
+          break;
         case 'text_delta':
           if (event.text) {
             const needsSep = hadToolSinceLastTextRef.current;
@@ -573,6 +582,7 @@ export function Chat() {
     if (msg.type === 'agent_completed') {
       resetStreaming();
       setStreamActive(false);
+      setPendingApproval(null);
       setSubAgentTasks([]);
       setThinking(false);
       setWorkStatus(null);
@@ -623,6 +633,7 @@ export function Chat() {
     // Clear all transient streaming/thinking state when switching threads
     resetStreaming();
     setStreamActive(false);
+    setPendingApproval(null);
     setSubAgentTasks([]);
     setThinking(false);
     setWorkStatus(null);
@@ -657,9 +668,10 @@ export function Chat() {
         .catch(() => setActivePin(null));
 
       // Recover streaming state if agent is mid-stream
-      api.get<{ active: boolean; stream_state?: { text: string; tools: { name: string; id: string; done: boolean; detail?: string }[]; agent_slug: string; active: boolean } }>(`/chat/threads/${activeThread}/status`).then(status => {
+      api.get<{ active: boolean; stream_state?: { text: string; tools: { name: string; id: string; done: boolean; detail?: string }[]; agent_slug: string; active: boolean; approval?: PendingApproval } }>(`/chat/threads/${activeThread}/status`).then(status => {
         if (status.stream_state && status.stream_state.active) {
           const ss = status.stream_state;
+          if (ss.approval) setPendingApproval(ss.approval);
           if (ss.text) setStreamingText(ss.text);
           if (ss.agent_slug) setActiveAgentSlug(ss.agent_slug);
           if (ss.tools && ss.tools.length > 0) {
@@ -826,6 +838,7 @@ export function Chat() {
   const finishTurn = (threadId: string) => {
     resetStreaming();
     setStreamActive(false);
+    setPendingApproval(null);
     setSubAgentTasks([]);
     setThinking(false);
     setWorkStatus(null);
@@ -944,6 +957,7 @@ export function Chat() {
     // Reset streaming state
     resetStreaming();
     setStreamActive(false);
+    setPendingApproval(null);
     setSubAgentTasks([]);
     setRoutingIndicator(null);
     hadToolSinceLastTextRef.current = false;
@@ -1479,6 +1493,13 @@ export function Chat() {
                     cost={costInfo}
                     role={thinkingRole || null}
                     roles={roles}
+                  />
+                )}
+                {pendingApproval && (
+                  <ApprovalCard
+                    approval={pendingApproval}
+                    agentName={thinkingRole?.name || 'Hermes'}
+                    onDone={() => setPendingApproval(null)}
                   />
                 )}
                 {routingIndicator && !thinking && !isStreaming && (

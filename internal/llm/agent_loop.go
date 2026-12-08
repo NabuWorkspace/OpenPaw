@@ -35,8 +35,11 @@ type AgentConfig struct {
 	// ExtraDirs are additional absolute paths (beyond WorkDir) a CLI provider
 	// should grant the agent access to — e.g. Claude Code's --add-dir. Ignored
 	// by providers without an equivalent flag.
-	ExtraDirs     []string
-	OnEvent       func(StreamEvent)
+	ExtraDirs []string
+	OnEvent   func(StreamEvent)
+	// Attended means a person is watching this chat live and can answer an
+	// approval prompt. Scheduled and delegated runs leave it false.
+	Attended      bool
 	History       []HistoryMessage
 	ExtraTools    []ToolDef
 	ExtraHandlers map[string]ToolHandler

@@ -329,6 +329,7 @@ func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpR
 			r.Put("/settings/reports", settingsHandler.UpdateReports)
 			r.Get("/settings/hermes/discover", settingsHandler.DiscoverHermes)
 			r.Post("/settings/hermes/connect", settingsHandler.ConnectHermes)
+			r.Post("/hermes/approval", settingsHandler.ResolveHermesApproval)
 		})
 	})
 }

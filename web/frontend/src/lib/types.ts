@@ -157,7 +157,7 @@ export interface LogEntry {
 
 // Streaming types (from Go StreamEvent)
 export interface StreamEvent {
-  type: 'text_delta' | 'tool_start' | 'tool_delta' | 'tool_end' | 'turn_complete' | 'result' | 'error' | 'init';
+  type: 'text_delta' | 'tool_start' | 'tool_delta' | 'tool_end' | 'turn_complete' | 'result' | 'error' | 'init' | 'approval' | 'approval_done';
   text?: string;
   tool_name?: string;
   tool_id?: string;
@@ -169,6 +169,7 @@ export interface StreamEvent {
   error?: string;
   session_id?: string;
   num_turns?: number;
+  approval?: { id: string; command: string; description?: string };
 }
 
 // WebSocket message wrapper

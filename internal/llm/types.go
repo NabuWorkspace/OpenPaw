@@ -20,6 +20,14 @@ type StreamEvent struct {
 	Error        string                 `json:"error,omitempty"`
 	SessionID    string                 `json:"session_id,omitempty"`
 	NumTurns     int                    `json:"num_turns,omitempty"`
+	Approval     *Approval              `json:"approval,omitempty"`
+}
+
+// Approval is a remote agent asking the person in the chat to allow a command.
+type Approval struct {
+	ID          string `json:"id"`
+	Command     string `json:"command"`
+	Description string `json:"description,omitempty"`
 }
 
 const (
@@ -31,4 +39,8 @@ const (
 	EventResult       = "result"
 	EventError        = "error"
 	EventInit         = "init"
+	// EventApproval asks the user to allow a command; EventApprovalDone
+	// (Text = the choice) means it was answered.
+	EventApproval     = "approval"
+	EventApprovalDone = "approval_done"
 )

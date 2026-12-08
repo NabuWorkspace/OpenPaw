@@ -23,6 +23,8 @@ type StreamState struct {
 	Text      string       `json:"text"`
 	AgentSlug string       `json:"agent_slug"`
 	Tools     []StreamTool `json:"tools"`
+	// Approval is a command waiting on the user, so it survives a thread switch.
+	Approval *llm.Approval `json:"approval,omitempty"`
 }
 
 type StreamTool struct {
@@ -282,6 +284,7 @@ func (m *Manager) GetStreamState(threadID string) *StreamState {
 		Text:      state.Text,
 		AgentSlug: state.AgentSlug,
 		Tools:     make([]StreamTool, len(state.Tools)),
+		Approval:  state.Approval,
 	}
 	copy(snapshot.Tools, state.Tools)
 	state.mu.Unlock()
@@ -312,6 +315,19 @@ func (m *Manager) UpdateStreamTool(threadID string, tool StreamTool) {
 		}
 	}
 	state.Tools = append(state.Tools, tool)
+	state.mu.Unlock()
+}
+
+// SetStreamApproval records (open=true) or clears the command waiting on the user.
+func (m *Manager) SetStreamApproval(threadID string, a *llm.Approval, open bool) {
+	v, _ := m.streamStates.LoadOrStore(threadID, &StreamState{Active: true})
+	state := v.(*StreamState)
+	state.mu.Lock()
+	if open {
+		state.Approval = a
+	} else {
+		state.Approval = nil
+	}
 	state.mu.Unlock()
 }
 

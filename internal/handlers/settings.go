@@ -388,6 +388,7 @@ type hermesControl interface {
 	StatusInfo() map[string]interface{}
 	SaveToken(token string) error
 	Refresh()
+	ResolveApproval(ctx context.Context, runID, choice string) error
 }
 
 func (h *SettingsHandler) hermes() hermesControl {
@@ -519,6 +520,31 @@ func (h *SettingsHandler) ConnectHermes(w http.ResponseWriter, r *http.Request) 
 	}
 	h.db.LogAudit(middleware.GetUserID(r.Context()), "hermes_connected", "settings", "settings", "hermes_url", req.URL)
 	writeJSON(w, http.StatusOK, status)
+}
+
+// ResolveHermesApproval answers a command Hermes paused on in a live chat.
+func (h *SettingsHandler) ResolveHermesApproval(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		RunID  string `json:"run_id"`
+		Choice string `json:"choice"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.RunID == "" {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	hc := h.hermes()
+	if hc == nil {
+		writeError(w, http.StatusServiceUnavailable, "Hermes isn't set up")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	if err := hc.ResolveApproval(ctx, req.RunID, req.Choice); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	h.db.LogAudit(middleware.GetUserID(r.Context()), "hermes_approval", "settings", "hermes_run", req.RunID, req.Choice)
+	writeJSON(w, http.StatusOK, map[string]string{"choice": req.Choice})
 }
 
 // GetReports reports where Inbox reports go.

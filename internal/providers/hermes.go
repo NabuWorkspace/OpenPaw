@@ -34,6 +34,10 @@ type HermesProvider struct {
 	healthURL  string
 	healthAt   time.Time
 	httpClient *http.Client
+
+	// waiting holds the runs paused on an approval the user can answer, so
+	// ResolveApproval only ever speaks for a prompt OpenPaw actually showed.
+	waiting sync.Map // run id -> struct{}
 }
 
 const (
@@ -220,7 +224,7 @@ func (p *HermesProvider) RunAgentLoop(ctx context.Context, cfg llm.AgentConfig, 
 		return nil, fmt.Errorf("Hermes didn't return a run id")
 	}
 
-	result, err := p.stream(ctx, token, run.RunID, cfg.OnEvent)
+	result, err := p.stream(ctx, token, run.RunID, cfg.OnEvent, cfg.Attended)
 	if ctx.Err() != nil {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		p.do(stopCtx, token, http.MethodPost, "/v1/runs/"+run.RunID+"/stop", map[string]string{}, nil)
@@ -235,7 +239,8 @@ func (p *HermesProvider) RunAgentLoop(ctx context.Context, cfg llm.AgentConfig, 
 }
 
 // stream reads the run's server-sent events until it finishes.
-func (p *HermesProvider) stream(ctx context.Context, token, runID string, onEvent func(llm.StreamEvent)) (*llm.AgentResult, error) {
+func (p *HermesProvider) stream(ctx context.Context, token, runID string, onEvent func(llm.StreamEvent), attended bool) (*llm.AgentResult, error) {
+	defer p.waiting.Delete(runID)
 	emit := func(ev llm.StreamEvent) {
 		if onEvent != nil {
 			onEvent(ev)
@@ -261,6 +266,7 @@ func (p *HermesProvider) stream(ctx context.Context, token, runID string, onEven
 	var text strings.Builder
 	var denied []string
 	toolSeq := 0
+	asking := false
 	open := map[string][]string{}
 
 	handle := func(kind, raw string) (done bool, err error) {
@@ -272,6 +278,8 @@ func (p *HermesProvider) stream(ctx context.Context, token, runID string, onEven
 			Error     any    `json:"error"`
 			Output    string `json:"output"`
 			Command   string `json:"command"`
+			Desc      string `json:"description"`
+			Choice    string `json:"choice"`
 			RequestID string `json:"request_id"`
 			Goal      string `json:"goal"`
 			Usage     *struct {
@@ -284,6 +292,13 @@ func (p *HermesProvider) stream(ctx context.Context, token, runID string, onEven
 		}
 		if ev.Event != "" {
 			kind = ev.Event
+		}
+		// Hermes moving on while a prompt is open means it stopped waiting
+		// (timed out), so close the prompt.
+		if asking && (kind == "message.delta" || strings.HasPrefix(kind, "tool.") || strings.HasPrefix(kind, "run.")) {
+			asking = false
+			p.waiting.Delete(runID)
+			emit(llm.StreamEvent{Type: llm.EventApprovalDone, Text: "expired", Approval: &llm.Approval{ID: runID}})
 		}
 		switch kind {
 		case "message.delta":
@@ -310,16 +325,27 @@ func (p *HermesProvider) stream(ctx context.Context, token, runID string, onEven
 				emit(llm.StreamEvent{Type: llm.EventToolEnd, ToolName: name, ToolID: q[0]})
 			}
 		case "approval.request":
-			// OpenPaw has nobody watching to approve a command on another
-			// machine mid-run, so risky commands are declined and named in
-			// the reply; the user can run them on the Hermes host.
 			cmd := orDefault(ev.Command, ev.Preview, "a command")
+			if attended {
+				// Someone is watching the chat: ask them. Hermes waits (its
+				// approvals.timeout, 5 min by default) and denies if nobody answers.
+				asking = true
+				p.waiting.Store(runID, struct{}{})
+				emit(llm.StreamEvent{Type: llm.EventApproval, Approval: &llm.Approval{ID: runID, Command: cmd, Description: ev.Desc}})
+				break
+			}
+			// Nobody is watching (scheduled or delegated run), so risky
+			// commands are declined and named in the reply.
 			denied = append(denied, cmd)
 			payload := map[string]interface{}{"choice": "deny"}
 			if ev.RequestID != "" {
 				payload["request_id"] = ev.RequestID
 			}
 			p.do(ctx, token, http.MethodPost, "/v1/runs/"+runID+"/approval", payload, nil)
+		case "approval.responded":
+			asking = false
+			p.waiting.Delete(runID)
+			emit(llm.StreamEvent{Type: llm.EventApprovalDone, Text: ev.Choice, Approval: &llm.Approval{ID: runID}})
 		case "run.completed":
 			if text.Len() == 0 && ev.Output != "" {
 				text.WriteString(ev.Output)
@@ -380,6 +406,31 @@ func (p *HermesProvider) stream(ctx context.Context, token, runID string, onEven
 		InputTokens: int(result.InputTokens), OutputTokens: int(result.OutputTokens),
 	}})
 	return result, runErr
+}
+
+// ResolveApproval answers a command Hermes is waiting on: "once" allows it,
+// "deny" refuses it.
+func (p *HermesProvider) ResolveApproval(ctx context.Context, runID, choice string) error {
+	if choice != "once" && choice != "deny" {
+		return fmt.Errorf("unknown choice %q", choice)
+	}
+	if _, ok := p.waiting.Load(runID); !ok {
+		return fmt.Errorf("Hermes isn't waiting on that any more")
+	}
+	token := p.readToken()
+	status, data, err := p.do(ctx, token, http.MethodPost, "/v1/runs/"+runID+"/approval", map[string]string{"choice": choice}, nil)
+	if err != nil {
+		return fmt.Errorf("couldn't reach Hermes: %w", err)
+	}
+	if status == http.StatusConflict || status == http.StatusNotFound {
+		p.waiting.Delete(runID)
+		return fmt.Errorf("Hermes stopped waiting (it times out after a few minutes)")
+	}
+	if status/100 != 2 {
+		return fmt.Errorf("Hermes said HTTP %d: %s", status, strings.TrimSpace(string(data)))
+	}
+	p.waiting.Delete(runID)
+	return nil
 }
 
 // orDefault returns the first non-blank value; the last one is the fallback.

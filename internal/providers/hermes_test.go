@@ -71,3 +71,62 @@ func TestHermesRunSendsHistoryAndStreamsReply(t *testing.T) {
 		t.Errorf("events = %s", got)
 	}
 }
+
+// In a live chat the command waits for the user: the prompt goes out as an
+// event, the user's choice goes back to Hermes, and nothing is auto-denied.
+func TestHermesApprovalAsksTheUserInALiveChat(t *testing.T) {
+	answered := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/runs":
+			fmt.Fprint(w, `{"run_id":"r2"}`)
+		case "/v1/runs/r2/approval":
+			var b map[string]string
+			json.NewDecoder(r.Body).Decode(&b)
+			answered <- b["choice"]
+		case "/v1/runs/r2/events":
+			fl := w.(http.Flusher)
+			fmt.Fprint(w, "data: {\"event\":\"approval.request\",\"command\":\"sudo systemctl restart x\",\"description\":\"restarts a service\"}\n\n")
+			fl.Flush()
+			choice := <-answered
+			fmt.Fprintf(w, "data: {\"event\":\"approval.responded\",\"choice\":%q}\n\n", choice)
+			fmt.Fprint(w, "data: {\"event\":\"message.delta\",\"delta\":\"Restarted.\"}\n\ndata: {\"event\":\"run.completed\"}\n\n")
+		}
+	}))
+	defer srv.Close()
+	t.Setenv(hermesTokenEnv, "tok")
+	p := NewHermesProvider(func() string { return srv.URL })
+
+	if err := p.ResolveApproval(context.Background(), "r2", "once"); err == nil {
+		t.Fatal("answering a prompt that was never shown must fail")
+	}
+	var events []string
+	res, err := p.RunAgentLoop(context.Background(), llm.AgentConfig{
+		Attended: true,
+		OnEvent: func(ev llm.StreamEvent) {
+			events = append(events, ev.Type)
+			if ev.Type == llm.EventApproval {
+				if ev.Approval.Command != "sudo systemctl restart x" || ev.Approval.Description != "restarts a service" {
+					t.Errorf("approval = %+v", ev.Approval)
+				}
+				go func() {
+					if err := p.ResolveApproval(context.Background(), ev.Approval.ID, "once"); err != nil {
+						t.Errorf("resolve: %v", err)
+					}
+				}()
+			}
+		},
+	}, "restart it")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Text != "Restarted." {
+		t.Errorf("text = %q (no decline note expected)", res.Text)
+	}
+	if got := strings.Join(events, ","); got != "approval,approval_done,text_delta,result" {
+		t.Errorf("events = %s", got)
+	}
+	if err := p.ResolveApproval(context.Background(), "r2", "once"); err == nil {
+		t.Error("a finished prompt must not be answerable again")
+	}
+}
