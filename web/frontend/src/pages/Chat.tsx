@@ -11,6 +11,7 @@ import {
   Clock, CornerDownLeft,
 } from 'lucide-react';
 import { Header } from '../components/Header';
+import { CollapsedRail, CollapseButton } from '../components/CollapsedRail';
 import { Button } from '../components/Button';
 import { SearchBar } from '../components/SearchBar';
 import { Modal } from '../components/Modal';
@@ -136,7 +137,8 @@ export function Chat() {
   const [showThreads, setShowThreads] = useState(() => window.innerWidth >= 768);
   // Chat list + right panel visibility come from the header's view-options
   // menu so all three layout toggles live in one place.
-  const { chatList, chatPanel, set: setViewToggle } = useViewToggles();
+  const { chatList, chat, chatPanel, set: setViewToggle } = useViewToggles();
+  const chatCollapsed = !chat;
   const threadsCollapsed = !chatList;
 
   const chatRowRef = useRef<HTMLDivElement>(null);
@@ -300,7 +302,11 @@ export function Chat() {
     const value = typeof next === 'function' ? next(showRightPanel) : next;
     setViewToggle('chatPanel', value);
   };
-  const [rightPanelCollapsed, setRightPanelCollapsed] = useState(false);
+  const [rightPanelCollapsed, setRightPanelCollapsedState] = useState(() => localStorage.getItem('openpaw_chat_panel_collapsed') === '1');
+  const setRightPanelCollapsed = (v: boolean) => {
+    localStorage.setItem('openpaw_chat_panel_collapsed', v ? '1' : '0');
+    setRightPanelCollapsedState(v);
+  };
   const [sectionAgents, setSectionAgents] = useState(true);
   const [sectionTodos, setSectionTodos] = useState(false);
   const [todoLists, setTodoLists] = useState<{ id: string; name: string; color: string; total_items: number; completed_items: number }[]>([]);
@@ -1161,6 +1167,13 @@ export function Chat() {
   const ctxLimit = CLI_CONTEXT_LIMIT;
   const ctxUsed = threadStats?.context_used_tokens ?? 0;
   const ctxPct = ctxLimit > 0 ? ctxUsed / ctxLimit : 0;
+  const hasMessages = (threadStats?.message_count ?? 0) > 0;
+  const activeThreadTitle = threads.find(t => t.id === activeThread)?.title;
+  // With the chat collapsed, the next open pane takes its space.
+  const growPane = !chatCollapsed ? null
+    : threadRoot ? 'thread'
+    : activeThread && showRightPanel && !rightPanelCollapsed ? 'panel'
+    : !threadsCollapsed ? 'list' : null;
 
   return (
     <div className="flex flex-col h-full">
@@ -1181,9 +1194,15 @@ export function Chat() {
         }
       />
       <div ref={chatRowRef} className="flex flex-1 overflow-hidden relative">
-        <div className={`${showThreads ? 'translate-x-0' : '-translate-x-full md:translate-x-0'} ${threadsCollapsed ? 'md:w-0 md:border-r-0' : 'md:w-72 md:border-r'} absolute md:relative z-30 w-[85vw] max-w-72 h-full flex flex-col overflow-hidden border-r border-border-0 bg-surface-1 transition-all duration-200`}>
+        {threadsCollapsed && (
+          <CollapsedRail label="Chats" side="left" onExpand={() => setViewToggle('chatList', true)} className="hidden md:flex border-r border-border-0" />
+        )}
+        <div className={`${showThreads ? 'translate-x-0' : '-translate-x-full md:translate-x-0'} ${threadsCollapsed ? 'md:hidden' : growPane === 'list' ? 'md:flex-1 md:max-w-none' : 'md:w-72'} absolute md:relative z-30 w-[85vw] max-w-72 h-full flex flex-col overflow-hidden border-r border-border-0 bg-surface-1 transition-all duration-200`}>
           <div className="p-3 space-y-2">
-            <Button onClick={createThread} icon={<Plus className="w-4 h-4" />} className="w-full" size="sm">New chat</Button>
+            <div className="flex items-center gap-1.5">
+              <Button onClick={createThread} icon={<Plus className="w-4 h-4" />} className="flex-1" size="sm">New chat</Button>
+              <CollapseButton label="Chats" side="left" onCollapse={() => setViewToggle('chatList', false)} />
+            </div>
             <SearchBar value={search} onChange={(v) => { setSearch(v); setThreadPage(1); }} placeholder="Search chats..." />
             <div className="flex items-center gap-1 rounded-lg bg-surface-2 p-0.5" role="tablist">
               {([['all', 'All Chats'], ['pinned', 'Pinned']] as const).map(([key, label]) => (
@@ -1294,17 +1313,21 @@ export function Chat() {
           </div>}
         </div>
         {showThreads && <div className="md:hidden fixed inset-0 bg-black/40 z-20" onClick={() => setShowThreads(false)} />}
-        <div className="flex-1 min-w-0 flex flex-col overflow-hidden relative">
+        {chatCollapsed && (
+          <CollapsedRail label={activeThreadTitle || 'Chat'} side="left" onExpand={() => setViewToggle('chat', true)} className="hidden md:flex border-r border-border-0" />
+        )}
+        <div className={`flex-1 min-w-0 flex flex-col overflow-hidden relative ${chatCollapsed ? 'md:hidden' : ''}`}>
           {activeThread ? (
             <>
-              {threadStats && threadStats.message_count > 0 && (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 md:px-4 py-1.5 border-b border-border-0 bg-surface-1/80 text-[11px] text-text-3">
+              {(
+                <div className={`${hasMessages ? 'flex' : 'hidden md:flex'} flex-wrap items-center gap-x-3 gap-y-1 px-3 md:px-4 py-1.5 border-b border-border-0 bg-surface-1/80 text-[11px] text-text-3`}>
+                  <CollapseButton label="Chat" side="left" onCollapse={() => setViewToggle('chat', false)} className="-ml-1.5 p-1" />
                   {/* The lifetime token total and the context meter used to sit
                       here. Two unrelated numbers side by side read as one
                       broken stat ("1.6M used" next to "4k / 1.0M"), and the
                       context figure only matters as it approaches the limit —
                       which the warning banner below already announces. */}
-                  <div className="flex items-center gap-1 ml-auto">
+                  {hasMessages && <div className="flex items-center gap-1 ml-auto">
                     <button
                       onClick={() => setShowCompactConfirm(true)}
                       disabled={compacting}
@@ -1315,7 +1338,7 @@ export function Chat() {
                       {compacting ? <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" /> : <Minimize2 className="w-3 h-3" aria-hidden="true" />}
                       <span className="hidden sm:inline">Compact</span>
                     </button>
-                  </div>
+                  </div>}
                 </div>
               )}
               {threadStats && ctxLimit > 0 && ctxPct >= 0.8 && (
@@ -1849,6 +1872,7 @@ export function Chat() {
               roles={roles}
               userAvatarPath={user?.avatar_path}
               width={threadPanelWidth}
+              fill={growPane === 'thread'}
               onClose={closeMessageThread}
               onError={handleMessageThreadError}
               onReplyCountChange={handleThreadReplyCountChange}
@@ -1859,27 +1883,16 @@ export function Chat() {
           <>
             {!rightPanelCollapsed && <div className="md:hidden fixed inset-0 bg-black/40 z-20" onClick={() => setShowRightPanel(false)} />}
             <div className={`absolute md:relative right-0 z-30 h-full flex flex-col border-l border-border-0 bg-surface-1 transition-all duration-200 ${
-              rightPanelCollapsed ? 'w-10' : 'w-[85vw] max-w-72 md:w-56'
+              rightPanelCollapsed ? 'w-10' : growPane === 'panel' ? 'w-[85vw] max-w-72 md:flex-1 md:max-w-none' : 'w-[85vw] max-w-72 md:w-56'
             }`}>
               {rightPanelCollapsed ? (
-                <div className="flex flex-col items-center py-3 gap-2">
-                  <button
-                    onClick={() => setRightPanelCollapsed(false)}
-                    className="p-1.5 rounded text-text-3 hover:text-text-1 hover:bg-surface-2 transition-colors cursor-pointer"
-                    aria-label="Expand panel"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <span className="text-xs font-semibold text-text-2 [writing-mode:vertical-rl] rotate-180 select-none">Panel</span>
-                </div>
+                <CollapsedRail label="Panel" side="right" onExpand={() => setRightPanelCollapsed(false)} className="flex-1" />
               ) : (
                 <>
                   <div className="p-2 border-b border-border-0 flex items-center justify-between">
                     <span className="text-xs font-semibold text-text-2">Chat panel</span>
                     <div className="flex items-center gap-1">
-                      <button onClick={() => setRightPanelCollapsed(true)} className="hidden md:block p-1 rounded text-text-3 hover:text-text-1 hover:bg-surface-2 transition-colors cursor-pointer" aria-label="Collapse panel">
-                        <ChevronRight className="w-4 h-4" />
-                      </button>
+                      <CollapseButton label="Panel" side="right" onCollapse={() => setRightPanelCollapsed(true)} className="p-1" />
                       <button onClick={() => setShowRightPanel(false)} className="md:hidden p-1 rounded text-text-3 hover:text-text-1 hover:bg-surface-2 transition-colors cursor-pointer">
                         <X className="w-4 h-4" />
                       </button>

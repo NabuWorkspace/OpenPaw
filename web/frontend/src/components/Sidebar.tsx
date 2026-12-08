@@ -32,6 +32,7 @@ import { useActiveChats } from "../hooks/useActiveChats";
 import { useActiveEngineLabel } from "../lib/provider";
 import { useHotkeys } from "../contexts/hotkeys";
 import { useReportsToBuild } from "../hooks/useReportsToBuild";
+import { CollapsedRail, CollapseButton } from "./CollapsedRail";
 import { navigationHotkeyLabel } from "../lib/app-navigation";
 
 function HotkeyBadge({ itemId }: { itemId: string }) {
@@ -112,7 +113,7 @@ function useUnreadCount() {
   return count;
 }
 
-function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
+function WorkspaceSwitcher() {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<Workspace[]>([]);
   const [active, setActive] = useState<Workspace | null>(null);
@@ -243,23 +244,19 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="menu"
-        title={collapsed ? activeName : "Switch workspace"}
-        className={`w-full flex items-center gap-2 rounded-lg border border-border-0 bg-surface-2 hover:bg-surface-3 transition-colors cursor-pointer ${collapsed ? "justify-center p-2" : "px-2.5 py-2"}`}
+        title="Switch workspace"
+        className={`w-full flex items-center gap-2 rounded-lg border border-border-0 bg-surface-2 hover:bg-surface-3 transition-colors cursor-pointer px-2.5 py-2`}
       >
         {badge(active, "w-6 h-6")}
-        {!collapsed && (
-          <>
-            <span className="flex-1 min-w-0 text-left text-sm font-medium text-text-1 truncate">
-              {activeName}
-            </span>
-            <ChevronsUpDown className="w-4 h-4 text-text-3 flex-shrink-0" aria-hidden="true" />
-          </>
-        )}
+        <span className="flex-1 min-w-0 text-left text-sm font-medium text-text-1 truncate">
+          {activeName}
+        </span>
+        <ChevronsUpDown className="w-4 h-4 text-text-3 flex-shrink-0" aria-hidden="true" />
       </button>
 
       {open && (
         <div
-          className={`absolute z-50 rounded-lg border border-border-0 bg-surface-1 shadow-xl py-1 ${collapsed ? "left-full top-1 ml-2 w-52" : "left-2 right-2 top-full mt-1"}`}
+          className={`absolute z-50 rounded-lg border border-border-0 bg-surface-1 shadow-xl py-1 left-2 right-2 top-full mt-1`}
           role="menu"
         >
           <p className="px-3 py-1 text-xs font-semibold text-text-2">
@@ -420,13 +417,11 @@ function NavGroupNav({
   label,
   icon: GroupIcon,
   items,
-  collapsed,
   defaultOpen = false,
 }: {
   label: string;
   icon: typeof LayoutDashboard;
   items: NavItem[];
-  collapsed: boolean;
   defaultOpen?: boolean;
 }) {
   const location = useLocation();
@@ -437,30 +432,6 @@ function NavGroupNav({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (hasActive) setOpen(true);
   }, [hasActive]);
-
-  if (collapsed) {
-    return (
-      <div className="space-y-0.5">
-        {items.map((item) => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            title={item.label}
-            className={({ isActive }) =>
-              `flex items-center justify-center px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 ${
-                isActive
-                  ? "bg-accent-muted text-accent-text"
-                  : "text-text-2 hover:text-text-1 hover:bg-surface-2"
-              }`
-            }
-          >
-            <item.icon className="flex-shrink-0 w-5 h-5" />
-            {!collapsed && <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks')} />}
-          </NavLink>
-        ))}
-      </div>
-    );
-  }
 
   return (
     <div>
@@ -511,7 +482,7 @@ interface SidebarProps {
   onToggle: () => void;
 }
 
-export function Sidebar({ collapsed }: SidebarProps) {
+export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const reportsToBuild = useReportsToBuild();
   const engine = useActiveEngineLabel();
   const unread = useUnreadCount();
@@ -524,23 +495,34 @@ export function Sidebar({ collapsed }: SidebarProps) {
     e.preventDefault();
     api.post("/system/open-external", { url: "https://wynter.ai" }).catch(() => {});
   };
+  if (collapsed) {
+    // pt-9 keeps the chevron clear of the desktop window buttons.
+    return (
+      <aside
+        data-tauri-drag-region
+        onMouseDown={startWindowDrag}
+        className="hidden md:flex flex-col bg-surface-1 border-r border-border-0 relative z-[1] pt-9"
+      >
+        <CollapsedRail label="Sidebar" side="left" onExpand={onToggle} className="flex-1" />
+      </aside>
+    );
+  }
+
   return (
     <aside
       data-tauri-drag-region
       onMouseDown={startWindowDrag}
-      className={`hidden md:flex flex-col bg-surface-1 border-r border-border-0 transition-all duration-200 relative z-[1] ${collapsed ? "w-16" : "w-56"}`}
+      className="hidden md:flex flex-col bg-surface-1 border-r border-border-0 relative z-[1] w-56"
     >
-      <div
-        data-tauri-drag-region
-        className={`flex flex-col flex-shrink-0 pt-9 pb-2.5 ${collapsed ? "items-center px-2.5" : "items-start px-4"}`}
-      >
+      <div data-tauri-drag-region className="flex flex-shrink-0 items-start gap-2 pt-9 pb-2.5 pl-4 pr-2">
         <img
           src="/logo-transparent.png"
           alt="OpenPaw"
-          className={`object-contain pointer-events-none select-none ${collapsed ? "h-4 w-auto" : "w-full h-auto"}`}
+          className="min-w-0 flex-1 h-auto object-contain pointer-events-none select-none"
         />
+        <CollapseButton label="Sidebar" side="left" onCollapse={onToggle} />
       </div>
-      <WorkspaceSwitcher collapsed={collapsed} />
+      <WorkspaceSwitcher />
       <nav data-tauri-drag-region className="op-sidebar-nav flex-1 px-2 pb-3 overflow-y-auto">
         {navGroups.map((group, gi) => (
           <div key={gi}>
@@ -561,27 +543,16 @@ export function Sidebar({ collapsed }: SidebarProps) {
                         : item.featured
                           ? "text-text-2 hover:text-text-1 hover:bg-surface-2"
                           : "text-text-2 hover:text-text-1 hover:bg-surface-2"
-                    } ${collapsed ? "justify-center" : ""}`
+                    }`
                   }
-                  title={collapsed ? item.label : undefined}
                 >
                   <span className="relative flex-shrink-0">
                     <item.icon className="w-5 h-5" />
-                    {item.to === "/inbox" && unread > 0 && collapsed && (
-                      <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-accent-primary" aria-hidden="true" />
-                    )}
-                    {/* Collapsed there is no room beside the label, so the
-                        spinner sits on the icon where the unread dot does. */}
-                    {item.to === "/chat" && workingChats > 0 && collapsed && (
-                      <Loader2 className="absolute -top-1.5 -right-1.5 w-3 h-3 text-accent-primary animate-spin" aria-hidden="true" />
-                    )}
                   </span>
-                  {!collapsed && (
-                    <span className={item.featured ? "font-semibold" : ""}>
-                      {item.label}
-                    </span>
-                  )}
-                  {item.to === "/inbox" && unread > 0 && !collapsed && (
+                  <span className={item.featured ? "font-semibold" : ""}>
+                    {item.label}
+                  </span>
+                  {item.to === "/inbox" && unread > 0 && (
                     <span className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-accent-primary text-white text-[10px] font-bold flex items-center justify-center leading-none">
                       {unread > 99 ? "99+" : unread}
                     </span>
@@ -589,7 +560,7 @@ export function Sidebar({ collapsed }: SidebarProps) {
                   {/* A chat keeps working after you navigate away from it, and
                       until now nothing on this screen said so — the only clue
                       was the dock, which the user can collapse. */}
-                  {item.to === "/chat" && workingChats > 0 && !collapsed && (
+                  {item.to === "/chat" && workingChats > 0 && (
                     <span
                       className="ml-auto flex flex-shrink-0 items-center gap-1 text-accent-primary"
                       title={`${workingChats} chat${workingChats > 1 ? "s" : ""} still working`}
@@ -603,22 +574,17 @@ export function Sidebar({ collapsed }: SidebarProps) {
                       </span>
                     </span>
                   )}
-                  {!collapsed && (
-                    <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks')} />
-                  )}
+                  <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks')} />
                 </NavLink>
               ))}
             </div>
           </div>
         ))}
-        <NavGroupNav label="Team" icon={Users} items={teamItems} collapsed={collapsed} defaultOpen />
-        <NavGroupNav label="More" icon={MoreHorizontal} items={moreItems} collapsed={collapsed} />
+        <NavGroupNav label="Team" icon={Users} items={teamItems} defaultOpen />
+        <NavGroupNav label="More" icon={MoreHorizontal} items={moreItems} />
       </nav>
 
-      {/* The show/hide control lives in the header's view-options menu, so the
-          sidebar no longer carries its own toggle button. */}
       <div className="border-t border-border-0">
-        {!collapsed && (
           <div className="px-4 pb-4 pt-3">
             <p className="text-[11px] font-medium text-text-3 mb-1.5 flex items-center gap-1.5">
               <Brain className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
@@ -640,7 +606,6 @@ export function Sidebar({ collapsed }: SidebarProps) {
               />
             </a>
           </div>
-        )}
       </div>
     </aside>
   );

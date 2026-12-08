@@ -24,7 +24,7 @@ interface HeaderProps {
  * which were easy to miss and gave no hint of what they controlled.
  */
 function ViewTogglesMenu() {
-  const { sidebar, chatList, chatPanel, toggle } = useViewToggles();
+  const { sidebar, chatList, chat, chatPanel, toggle } = useViewToggles();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -40,6 +40,7 @@ function ViewTogglesMenu() {
   const items: { key: ViewToggleKey; label: string; checked: boolean }[] = [
     { key: 'sidebar', label: 'Toggle sidebar', checked: sidebar },
     { key: 'chatList', label: 'Toggle chat list', checked: chatList },
+    { key: 'chat', label: 'Toggle chat', checked: chat },
     { key: 'chatPanel', label: 'Toggle chat panel', checked: chatPanel },
   ];
 

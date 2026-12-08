@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { ViewTogglesContext, STORAGE_KEYS, type ViewToggleKey } from './viewToggles';
 
 /**
- * Owns the show/hide state for the sidebar, chat list and chat panel.
+ * Owns the collapsed/open state for the sidebar, chat list, chat and chat panel.
  *
  * They live here so a single menu in the header can drive all of them, and so
  * the chat panes keep their setting when you navigate away and back.
@@ -15,32 +15,30 @@ function loadInitial(key: ViewToggleKey, fallback: boolean): boolean {
 }
 
 export function ViewTogglesProvider({ children }: { children: ReactNode }) {
-  const [sidebar, setSidebar] = useState(() => loadInitial('sidebar', true));
-  const [chatList, setChatList] = useState(() => loadInitial('chatList', true));
-  // The right-hand chat panel starts hidden on narrow screens, where it would
-  // otherwise cover the conversation.
-  const [chatPanel, setChatPanel] = useState(() => loadInitial('chatPanel', window.innerWidth >= 1280));
+  const [state, setState] = useState<Record<ViewToggleKey, boolean>>(() => ({
+    sidebar: loadInitial('sidebar', true),
+    chatList: loadInitial('chatList', true),
+    chat: loadInitial('chat', true),
+    // The right-hand chat panel starts hidden on narrow screens, where it would
+    // otherwise cover the conversation.
+    chatPanel: loadInitial('chatPanel', window.innerWidth >= 1280),
+  }));
 
-  useEffect(() => { localStorage.setItem(STORAGE_KEYS.sidebar, sidebar ? '1' : '0'); }, [sidebar]);
-  useEffect(() => { localStorage.setItem(STORAGE_KEYS.chatList, chatList ? '1' : '0'); }, [chatList]);
-  useEffect(() => { localStorage.setItem(STORAGE_KEYS.chatPanel, chatPanel ? '1' : '0'); }, [chatPanel]);
+  useEffect(() => {
+    for (const key of Object.keys(state) as ViewToggleKey[]) {
+      localStorage.setItem(STORAGE_KEYS[key], state[key] ? '1' : '0');
+    }
+  }, [state]);
 
   const set = useCallback((key: ViewToggleKey, visible: boolean) => {
-    if (key === 'sidebar') setSidebar(visible);
-    else if (key === 'chatList') setChatList(visible);
-    else setChatPanel(visible);
+    setState(s => ({ ...s, [key]: visible }));
   }, []);
 
   const toggle = useCallback((key: ViewToggleKey) => {
-    if (key === 'sidebar') setSidebar(v => !v);
-    else if (key === 'chatList') setChatList(v => !v);
-    else setChatPanel(v => !v);
+    setState(s => ({ ...s, [key]: !s[key] }));
   }, []);
 
-  const value = useMemo(
-    () => ({ sidebar, chatList, chatPanel, toggle, set }),
-    [sidebar, chatList, chatPanel, toggle, set],
-  );
+  const value = useMemo(() => ({ ...state, toggle, set }), [state, toggle, set]);
 
   return <ViewTogglesContext.Provider value={value}>{children}</ViewTogglesContext.Provider>;
 }
