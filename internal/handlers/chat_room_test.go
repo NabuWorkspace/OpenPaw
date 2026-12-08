@@ -173,20 +173,6 @@ func TestRoomDigest_FoldsWithoutTouchingMessages(t *testing.T) {
 	}
 }
 
-func TestRoomRouting_RecentResponderWindow(t *testing.T) {
-	h := newTestHandler(t)
-	room := getRoom(t, h)
-	now := time.Now().UTC()
-	addRoomMessage(t, h, room.ID, "assistant", "scout", "hi", now.Add(-30*time.Minute))
-	if got := h.recentRoomResponder(room.ID, now); got != "" {
-		t.Fatalf("stale responder should fall to Chief, got %q", got)
-	}
-	addRoomMessage(t, h, room.ID, "assistant", "critic", "hi", now.Add(-5*time.Minute))
-	if got := h.recentRoomResponder(room.ID, now); got != "critic" {
-		t.Fatalf("recent responder = %q", got)
-	}
-}
-
 func TestChatMessagesFTS_TriggersStayInSync(t *testing.T) {
 	h := newTestHandler(t)
 	thread := createTestThread(t, h)

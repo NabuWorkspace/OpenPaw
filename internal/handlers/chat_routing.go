@@ -184,19 +184,19 @@ func (h *ChatHandler) handleAgentRouting(threadID, content, userID, agentRoleSlu
 	}
 
 	// Routing is deterministic — no LLM call before the agent starts:
-	// @mentions, then an explicit pick, then whoever last answered in this
-	// thread, then the chief of staff (who can delegate_task to a specialist).
-	// In the team room "last answered" only counts within roomResponderWindow.
+	// @mentions, then an explicit pick, then the chief of staff in the team
+	// room (Chief runs the room; a tagged teammate answers once, it doesn't
+	// take over), or whoever last answered in an older chat.
 	slugs := h.extractMentions(content)
 	reason := "routing_mention"
 	if len(slugs) == 0 {
 		reason = "routing_thread"
 		slug := agentRoleSlug
 		if slug == "" || slug == "gateway" {
-			if h.threadIsRoom(threadID) {
-				slug = h.resolveAgentSlug(h.recentRoomResponder(threadID, time.Now()))
-			} else {
+			if !h.threadIsRoom(threadID) {
 				slug = h.resolveAgentSlug(h.getLastResponder(threadID))
+			} else {
+				slug = ""
 			}
 		}
 		if slug == "" {

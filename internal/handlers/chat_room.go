@@ -18,13 +18,12 @@ import (
 // threadHistoryLimit messages plus a running digest and FTS recall of older
 // messages; nothing is ever deleted or compacted.
 const (
-	roomResponderWindow = 20 * time.Minute
-	roomDigestMinBatch  = 20   // fold once this many messages sit outside the window
-	roomDigestMaxBatch  = 80   // bound one fold's transcript; the rest waits for the next reply
-	roomRecallLimit     = 5    // recalled older messages per run
-	roomSnippetChars    = 600  // per recalled message
-	roomDigestChars     = 4500 // digest share of the memory section
-	roomMemoryChars     = 6000 // whole memory section
+	roomDigestMinBatch = 20   // fold once this many messages sit outside the window
+	roomDigestMaxBatch = 80   // bound one fold's transcript; the rest waits for the next reply
+	roomRecallLimit    = 5    // recalled older messages per run
+	roomSnippetChars   = 600  // per recalled message
+	roomDigestChars    = 4500 // digest share of the memory section
+	roomMemoryChars    = 6000 // whole memory section
 )
 
 // GetRoom returns the active workspace's room, creating it on first use.
@@ -60,21 +59,6 @@ func (h *ChatHandler) threadIsRoom(threadID string) bool {
 	var isRoom bool
 	h.db.QueryRow("SELECT is_room FROM chat_threads WHERE id = ?", threadID).Scan(&isRoom)
 	return isRoom
-}
-
-// recentRoomResponder is the agent who last answered in the room, but only if
-// that was within roomResponderWindow; otherwise "" so routing falls to Chief.
-func (h *ChatHandler) recentRoomResponder(threadID string, now time.Time) string {
-	var slug string
-	var at time.Time
-	if err := h.db.QueryRow(
-		`SELECT agent_role_slug, created_at FROM chat_messages
-		 WHERE thread_id = ? AND role = 'assistant' AND agent_role_slug != ''
-		 ORDER BY created_at DESC, id DESC LIMIT 1`, threadID,
-	).Scan(&slug, &at); err != nil || now.Sub(at) >= roomResponderWindow {
-		return ""
-	}
-	return slug
 }
 
 var ftsWordRe = regexp.MustCompile(`[\p{L}\p{N}]+`)

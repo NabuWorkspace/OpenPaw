@@ -36,7 +36,7 @@ Each agent has its own folder with `SOUL.md` (personality) and `RUNBOOK.md` (its
 
 ## What it does
 
-- **Chat with routing that never guesses.** An `@mention` wins, then the agent you picked, then whoever answered last in the thread, then Chief. No router LLM call, so replies start immediately.
+- **Chat with routing that never guesses.** In the team room Chief answers unless you `@mention` someone, and a tagged teammate answers that message without taking over the chat. No router LLM call, so replies start immediately.
 - **The huddle.** Chief brings teammates into the chat with `delegate_task`. They read the conversation, answer live and in parallel under their own names, and Chief adds only the call or next step.
 - **Build integration.** `build_dispatch` opens a Build session (idempotent, so a retry never double-dispatches), `build_sessions` reads what is moving, and `notify_phone` pushes through Build to your phone.
 - **Your MCP servers, per agent.** Each agent picks from the servers already in your `~/.claude.json` (a Brain, shipd, farmwork, research tools). OpenPaw reads them at run time and never stores their secrets. Teammates read the Brain; only Chief, in a live chat, writes to it.

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Chief always answers in the room unless you @mention someone. A tagged teammate answers that message and hands the room back, instead of taking over for 20 minutes.
 - Chief replies right away. Teammates it brings in work in the background and post in the room when they're done, so a long job like a blog post no longer holds the chat on "Thinking…". Stop still stops them.
 - A teammate that runs out of time, gets cut off or comes back empty now says so in the room instead of vanishing. Enki (Hermes) gets 30 minutes for long remote jobs like writing and publishing a post.
 - Tasks mentioned in the room land in a Team list on the Tasks page, and get ticked off when the chat says they're done. Works for every teammate, Enki included. The Tasks page updates live.
