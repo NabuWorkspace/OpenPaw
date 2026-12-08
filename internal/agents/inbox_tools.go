@@ -19,7 +19,7 @@ import (
 func BuildInboxToolDefs() []llm.ToolDef {
 	return []llm.ToolDef{
 		databaseToolDef("list_inbox_posts",
-			"List or search Inbox reports/posts in this workspace, newest first. Read detail for the full report. Use status=archived for the archive or status=all for both.",
+			"List or search Inbox reports/posts, newest first. Read detail for the full report. Use status=archived for the archive or status=all for both.",
 			map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -31,7 +31,7 @@ func BuildInboxToolDefs() []llm.ToolDef {
 				},
 			}),
 		databaseToolDef("manage_inbox_post",
-			"Create, update, archive, restore, permanently delete, mark read, or mark unread an Inbox post in this workspace.",
+			"Create, update, archive, restore, permanently delete, mark read, or mark unread an Inbox post.",
 			map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -260,8 +260,8 @@ func MakeInboxToolHandlers(db *database.DB, workspaceID, agentSlug string, broad
 
 func buildInboxPromptSection() string {
 	return "## INBOX POSTS\n" +
-		"You can read and search this workspace's Inbox with `list_inbox_posts`, including full report detail, and use `manage_inbox_post` for full CRUD. " +
-		"Archive posts after processing when asked; archive is recoverable, while delete is permanent. Never access posts from another workspace.\n"
+		"You can read and search the Inbox with `list_inbox_posts`, including full report detail, and use `manage_inbox_post` for full CRUD. " +
+		"Archive posts after processing when asked; archive is recoverable, while delete is permanent.\n"
 }
 
 func databaseToolDef(name, description string, params map[string]interface{}) llm.ToolDef {

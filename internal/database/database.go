@@ -96,14 +96,10 @@ func (db *DB) runMigrations() error {
 // workspace (see migration 049). Scoped rows fall back to this workspace.
 const DefaultWorkspaceID = "00000000-0000-0000-0000-000000000001"
 
-// ActiveWorkspaceID returns the currently active workspace id from the settings
-// key/value table, falling back to the Default workspace when unset.
+// ActiveWorkspaceID is always Default: 3.0 has one team and one room. Rows
+// stay scoped by workspace_id so older data keeps working.
 func (db *DB) ActiveWorkspaceID() string {
-	var id string
-	if err := db.QueryRow("SELECT value FROM settings WHERE key = 'active_workspace_id'").Scan(&id); err != nil || id == "" {
-		return DefaultWorkspaceID
-	}
-	return id
+	return DefaultWorkspaceID
 }
 
 func (db *DB) HasAdminUser() (bool, error) {

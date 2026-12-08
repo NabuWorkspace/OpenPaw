@@ -18,7 +18,6 @@ import { useFolderGrouping } from "../hooks/useFolderGrouping";
 import { useToast } from "../components/Toast";
 import { Toggle } from "../components/Toggle";
 import { api, type AgentRole } from "../lib/api";
-import { workspaces } from "../lib/api-helpers";
 import { PRESET_AVATARS } from "../lib/avatars";
 import { ModelInput } from "../components/ModelInput";
 import { agentEngines, engineLabel, engineReady, fetchEngineInfo, useEngineModels, type EngineInfo } from "../lib/provider";
@@ -282,7 +281,6 @@ export function Agents() {
   const [view, setView] = usePersistentViewMode("agents", "grid");
   const [page, setPage] = useState(0);
   const [customFolders, setCustomFolders] = useState<string[]>([]);
-  const [workspaceNames, setWorkspaceNames] = useState<Record<string, string>>({});
 
   const loadRoles = useCallback(() => {
     api
@@ -294,9 +292,6 @@ export function Agents() {
 
   useEffect(() => {
     loadRoles();
-    workspaces.list().then(list => {
-      setWorkspaceNames(Object.fromEntries(list.map(w => [w.id, w.name])));
-    }).catch((e) => { console.warn('load workspaces failed:', e); });
   }, [loadRoles]);
 
   const handleSearch = (val: string) => {
@@ -351,13 +346,6 @@ export function Agents() {
             </div>
           </div>
           <p className="text-sm text-text-2 line-clamp-2 min-h-[2.5rem] leading-snug text-pretty">{role.description}</p>
-          <div className="flex items-center gap-2 flex-wrap empty:hidden mt-3">
-            {role.workspace_id && (
-              <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-surface-2 text-text-3" title="Only available in this workspace">
-                {workspaceNames[role.workspace_id] || "Workspace-only"}
-              </span>
-            )}
-          </div>
         </Card>
       ))}
     </div>
@@ -371,11 +359,6 @@ export function Agents() {
               <div className="flex items-center gap-2">
                 <p className="text-base font-bold pt-2 text-text-0 truncate">{role.name}</p>
                 {role.slug === chiefSlug && <ChiefBadge />}
-                {role.workspace_id && (
-                  <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-surface-2 text-text-3 flex-shrink-0" title="Only available in this workspace">
-                    {workspaceNames[role.workspace_id] || "Workspace-only"}
-                  </span>
-                )}
               </div>
               <p className="text-xs text-text-3 truncate">{role.description}</p>
             </div>

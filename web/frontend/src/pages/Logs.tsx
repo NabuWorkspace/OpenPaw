@@ -23,7 +23,6 @@ const CATEGORIES = [
   { value: 'tool_call', label: 'Tool calls' },
   { value: 'schedule', label: 'Schedules' },
   { value: 'todo', label: 'Tasks' },
-  { value: 'workspace', label: 'Workspaces' },
   { value: 'settings', label: 'Settings' },
   { value: 'system', label: 'System' },
 ];
@@ -69,10 +68,6 @@ const ACTION_TYPES = [
   { value: 'todo_item_uncompleted', label: 'Todo item uncompleted' },
   { value: 'todo_item_deleted', label: 'Todo item deleted' },
   { value: 'todo_item_enhanced', label: 'Todo item enhanced' },
-  { value: 'workspace_created', label: 'Workspace created' },
-  { value: 'workspace_updated', label: 'Workspace updated' },
-  { value: 'workspace_deleted', label: 'Workspace deleted' },
-  { value: 'workspace_activated', label: 'Workspace activated' },
   { value: 'settings_updated', label: 'Settings updated' },
   { value: 'general_settings_updated', label: 'General settings updated' },
   { value: 'design_config_updated', label: 'Design config updated' },
@@ -88,7 +83,6 @@ const categoryColorMap: Record<string, string> = {
   tool_call: 'text-amber-400 bg-amber-500/10',
   schedule: 'text-cyan-400 bg-cyan-500/10',
   todo: 'text-orange-400 bg-orange-500/10',
-  workspace: 'text-sky-400 bg-sky-500/10',
   settings: 'text-rose-300 bg-rose-400/10',
   system: 'text-gray-400 bg-gray-500/10',
 };

@@ -7,7 +7,6 @@ import { useConnectionStatus } from "../hooks/useConnectionStatus";
 import { useDesign } from "../contexts/DesignContext";
 import { NotificationBell } from "./NotificationBell";
 import { useReportsToBuild } from "../hooks/useReportsToBuild";
-import { MobileWorkspaceSwitcher } from "./MobileWorkspaceSwitcher";
 import { startWindowDrag } from "../lib/tauri";
 
 interface HeaderProps {
@@ -91,10 +90,6 @@ export function Header({ title, count, actions, hideTitleOnMobile }: HeaderProps
       className="relative z-40 h-[calc(3.5rem+env(safe-area-inset-top,0px))] pt-[env(safe-area-inset-top,0px)] md:h-16 md:pt-0 flex items-center justify-between px-3 md:px-6 border-b border-border-0 bg-surface-1/50 backdrop-blur-sm flex-shrink-0"
     >
       <div data-tauri-drag-region className="relative min-w-0 flex-1 mr-2 flex items-center gap-2 md:gap-2.5">
-        {/* The sidebar — and with it the workspace switcher — is hidden below
-            `md`, so the phone gets its own switcher here, sized to match the
-            user avatar at the other end of the bar. */}
-        <MobileWorkspaceSwitcher />
         <h1
           data-tauri-drag-region
           className={`text-lg md:text-xl font-bold text-text-0 truncate ${hideTitleOnMobile ? 'hidden md:block' : ''}`}

@@ -142,8 +142,8 @@ export function FileEditorModal({ workspaceId, dirId, path, name, onClose }: Fil
             type="button"
             onMouseDown={event => event.preventDefault()}
             onClick={() => setPaletteOpen(true)}
-            aria-label="Insert workspace path"
-            title="Insert workspace path"
+            aria-label="Insert file path"
+            title="Insert file path"
             className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-text-2 transition-colors hover:bg-surface-2 hover:text-text-0 cursor-pointer"
           >
             <FolderSearch className="h-4 w-4" aria-hidden="true" />

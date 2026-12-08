@@ -8,7 +8,6 @@ import { Modal } from '../components/Modal';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { useToast } from '../components/Toast';
 import { FolderAssign } from '../components/FolderAssign';
-import { AvailabilitySelect } from '../components/AvailabilitySelect';
 import { AgentConnections } from '../components/AgentConnections';
 import { ModelInput } from '../components/ModelInput';
 import { api, agentFiles, type AgentRole } from '../lib/api';
@@ -50,7 +49,6 @@ export function AgentEdit() {
   const [providerInfo, setProviderInfo] = useState<EngineInfo | null>(null);
   const [systemPrompt, setSystemPrompt] = useState('');
   const [folder, setFolder] = useState('');
-  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [allFolders, setAllFolders] = useState<string[]>([]);
   // The model catalog belongs to the engine this agent will actually use.
   const availableModels = useEngineModels(provider);
@@ -98,7 +96,6 @@ export function AgentEdit() {
         setSystemPrompt(data.system_prompt);
         setAvatarPath(data.avatar_path);
         setFolder(data.folder || '');
-        setWorkspaceId(data.workspace_id ?? null);
 
         if (data.identity_initialized) {
           loadFiles(slug);
@@ -171,7 +168,6 @@ export function AgentEdit() {
         provider,
         avatar_path: avatarPath,
         folder,
-        workspace_id: workspaceId || '',
       });
       setRole(updated);
       toast('success', 'Agent saved');
@@ -258,8 +254,7 @@ export function AgentEdit() {
     provider !== (role.provider || '') ||
     systemPrompt !== role.system_prompt ||
     avatarPath !== role.avatar_path ||
-    folder !== (role.folder || '') ||
-    workspaceId !== (role.workspace_id ?? null)
+    folder !== (role.folder || '')
   );
 
   if (loading) {
@@ -427,7 +422,6 @@ export function AgentEdit() {
                     <p className="block text-sm font-medium text-text-1 mb-1.5">Folder</p>
                     <FolderAssign value={folder} folders={allFolders} onChange={handleFolderChange} />
                   </div>
-                  <AvailabilitySelect value={workspaceId} onChange={setWorkspaceId} />
                 </div>
               </Card>
 

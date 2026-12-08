@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.0.0 — One team, one room (2026-12-08)
+
+OpenPaw gets simpler. One chief-of-staff team, one forever chat.
+
+**The team room**
+- The chat page is a single room where you talk with Chief and the whole team. It never compacts or deletes anything: each run sees the latest messages plus a running digest and a search of everything older.
+- @mention anyone by name, or just keep talking to whoever answered last.
+- Older chats open from the Past chats menu.
+- Each chat can pick its own engine and model from the composer.
+
+**Simpler**
+- Workspaces are gone. One team, one room, one Team folder. Upgrading merges any extra workspaces into the team: their chats become past chats, their lists and Inbox posts move over, workspace-only agents and schedules become team-wide, and their files land in a subfolder of the Team folder.
+- The sidebar is a slim rail with the paw at the top.
+
 ## 2.1.0 — Works with your Brain (2026-12-07)
 
 OpenPaw stops keeping its own copy of what you know. Your Brain (or any MCP server you already use) is the memory; each agent keeps only its own expertise.

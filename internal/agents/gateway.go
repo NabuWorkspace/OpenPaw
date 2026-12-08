@@ -152,32 +152,19 @@ func (m *Manager) threadWorkspaceID(threadID string) string {
 	return id
 }
 
-// buildWorkspacePromptSection tells the agent which workspace it's operating in.
-// Resolved per run (from the thread's own workspace) so switching workspaces
-// changes what the agent is told and concurrent chats in different workspaces
-// don't cross-contaminate. Every engine is a CLI whose process cwd is the
-// workspace files dir, so the prompt names that dir as the working directory.
+// buildWorkspacePromptSection names the Team folder (the engine's cwd) and
+// any attached directories.
 func (m *Manager) buildWorkspacePromptSection(providerName, workspaceID string) string {
-	id := workspaceID
-	var name string
-	if err := m.db.QueryRow("SELECT name FROM workspaces WHERE id = ?", id).Scan(&name); err != nil || name == "" {
-		name = "Default"
-	}
-
-	section := fmt.Sprintf("## Workspace\nYou are working in the %q workspace.", name)
-	{
-		dir := filepath.Join(m.DataDir, "workspaces", id, "files")
-		section += fmt.Sprintf(" Its working directory is `%s` — this is your current working directory, so clone repos, create files, and run commands here. Files you create appear in this workspace's Directory.", dir)
-
-		if extraDirs := m.workspaceExtraDirs(id); len(extraDirs) > 0 {
-			section += "\n\nAdditional directories you can access in this workspace:\n"
-			for _, d := range extraDirs {
-				section += fmt.Sprintf("- %s\n", d)
-			}
-			section += "You may read and edit files in these directories as needed."
+	dir := filepath.Join(m.DataDir, "workspaces", workspaceID, "files")
+	section := fmt.Sprintf("## Team folder\nYour working directory is the shared Team folder `%s`, so clone repos, create files, and run commands here. Files you create appear on the Files page.", dir)
+	if extraDirs := m.workspaceExtraDirs(workspaceID); len(extraDirs) > 0 {
+		section += "\n\nAdditional directories the user attached:\n"
+		for _, d := range extraDirs {
+			section += fmt.Sprintf("- %s\n", d)
 		}
-		section += "\n\nKeep all filesystem discovery and commands inside this workspace and its explicitly attached directories. Do not inspect the user's home directory, ~/Library, Music, Photos, or other applications' data unless the user explicitly attaches that directory to this workspace."
+		section += "You may read and edit files in these directories as needed."
 	}
+	section += "\n\nKeep all filesystem discovery and commands inside the Team folder and its attached directories. Do not inspect the user's home directory, ~/Library, Music, Photos, or other applications' data unless the user explicitly attaches that directory."
 	return section
 }
 

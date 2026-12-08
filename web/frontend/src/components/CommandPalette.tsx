@@ -264,7 +264,7 @@ export function CommandPalette() {
               setActiveIndex(0);
             }}
             onKeyDown={onKeyDown}
-            placeholder={fileMode ? `Search ${workspace?.name || 'workspace'} files and folders…` : 'Go somewhere or type ! for files and folders…'}
+            placeholder={fileMode ? 'Search Team files and folders…' : 'Go somewhere or type ! for files and folders…'}
             className="h-14 min-w-0 flex-1 border-0 bg-transparent text-base text-text-0 outline-none placeholder:text-text-3 focus:ring-0"
             aria-controls="command-palette-results"
             aria-activedescendant={items[activeIndex] ? `command-${items[activeIndex].id}` : undefined}
@@ -279,7 +279,7 @@ export function CommandPalette() {
               fileMode ? 'border-accent-primary/40 bg-accent-muted text-accent-text' : 'border-border-1 bg-surface-2 text-text-2 hover:text-text-0'
             }`}
             aria-pressed={fileMode}
-            title="Search this workspace's directory"
+            title="Search the Team folder"
           >
             <span className="font-mono">!</span>
             Files &amp; folders
@@ -377,7 +377,7 @@ export function CommandPalette() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-0 bg-surface-0/50 px-4 py-2 text-[11px] text-text-3">
-          <span className="w-full truncate sm:w-auto sm:flex-1">{fileMode ? `Files and folders in ${workspace?.name || 'the active workspace'} and its attached directories` : 'Quick links are scoped to the active workspace'}</span>
+          <span className="w-full truncate sm:w-auto sm:flex-1">{fileMode ? 'Files and folders in the Team folder and its attached directories' : 'Type ! to search files and folders'}</span>
           <span className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 sm:w-auto sm:justify-start">
             <span><kbd className="font-mono">↑↓</kbd> choose</span>
             <span><kbd className="font-mono">Enter</kbd> open</span>

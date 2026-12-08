@@ -1,7 +1,7 @@
 /**
  * useActiveChats
  *
- * Which chats are working right now, across every workspace. The backend is the
+ * Which chats are working right now,. The backend is the
  * source of truth (it holds the per-thread cancel funcs), so this polls
  * /chat/active rather than trying to infer it from websocket traffic — a
  * listener that missed a 'done' event would leave a spinner running forever.
@@ -19,7 +19,6 @@ import { api } from '../lib/api';
 interface ActiveChat {
   thread_id: string;
   title: string;
-  workspace_id?: string;
   agent_slug?: string;
   streaming: boolean;
 }

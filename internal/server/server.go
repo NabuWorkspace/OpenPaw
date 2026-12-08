@@ -284,15 +284,9 @@ func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpR
 			// Workspaces
 			r.Route("/workspaces", func(r chi.Router) {
 				r.Get("/", workspacesHandler.List)
-				r.Post("/", workspacesHandler.Create)
 				r.Get("/active", workspacesHandler.GetActive)
-				r.Put("/active", workspacesHandler.SetActive)
-				r.Put("/{id}", workspacesHandler.Update)
-				r.Patch("/{id}", workspacesHandler.Update)
-				r.Delete("/{id}", workspacesHandler.Delete)
 				r.Get("/{id}/files", workspacesHandler.ListFiles)
 				r.Post("/{id}/reveal", workspacesHandler.RevealFiles)
-				r.Post("/upload-image", workspacesHandler.UploadImage)
 				r.Get("/{id}/browse", workspacesHandler.Browse)
 				r.Get("/{id}/search", workspacesHandler.SearchFiles)
 				r.Get("/{id}/file", workspacesHandler.ReadFile)

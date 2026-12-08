@@ -2,16 +2,15 @@
  * ActiveChatsIndicator
  *
  * A global floating sticky that lists every chat currently thinking/working
- * — across all workspaces — so you can see and jump to active chats from any
+ * so you can see and jump to active chats from any
  * screen. Polls the backend (source of truth = per-thread cancel funcs) and
  * hides itself when nothing is active. Mounted once in Layout.
  */
 
 import { useState } from 'react';
-import { useLocation } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { Loader2, Square } from 'lucide-react';
 import { api } from '../lib/api';
-import { jumpToWorkspace } from '../lib/jumpToWorkspace';
 import { useDockCount } from '../contexts/activityDock';
 import { useActiveChats } from '../hooks/useActiveChats';
 
@@ -25,6 +24,7 @@ export function ActiveChatsIndicator() {
   // The chat you're looking at already shows its own progress; listing it here
   // too just covers the composer.
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const viewing = pathname.startsWith('/chat') ? localStorage.getItem('openpaw_active_thread') : null;
   const chats = active.filter(c => !stopped.includes(c.thread_id) && c.thread_id !== viewing);
 
@@ -48,7 +48,7 @@ export function ActiveChatsIndicator() {
               className="group w-full flex items-center gap-2 px-3 py-2 hover:bg-surface-2 transition-colors"
             >
               <button
-                onClick={() => jumpToWorkspace(c.workspace_id, `/chat/${c.thread_id}`)}
+                onClick={() => navigate(`/chat/${c.thread_id}`)}
                 className="flex items-center gap-2 flex-1 min-w-0 text-left cursor-pointer"
                 title={`Open "${c.title}"`}
               >

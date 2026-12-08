@@ -259,6 +259,7 @@ func main() {
 	agentMgr.NotifyFn = notifyFn
 
 	agents.ArchiveLegacyKnowledge(db, cfg.DataDir)
+	agents.FoldWorkspaces(db, cfg.DataDir)
 
 	// Wire scheduler dependencies and load schedules
 	sched.SetPromptSender(agentMgr)

@@ -10,7 +10,7 @@ import {
   Settings,
 } from 'lucide-react';
 
-type AppNavGroup = 'Workspace' | 'Team' | 'More';
+type AppNavGroup = 'Room' | 'Team' | 'More';
 
 interface AppNavItem {
   id: string;
@@ -24,10 +24,10 @@ interface AppNavItem {
 }
 
 export const APP_NAV_ITEMS: AppNavItem[] = [
-  { id: 'chat', to: '/chat', icon: MessageSquare, label: 'Team', description: 'The team room: chat with Chief and the agents', group: 'Workspace', defaultKey: '1', keywords: ['chat', 'messages', 'room', 'new chat'] },
-  { id: 'inbox', to: '/inbox', icon: Inbox, label: 'Inbox', description: 'Reports and agent posts', group: 'Workspace', defaultKey: '2', keywords: ['posts', 'reports', 'notifications'] },
+  { id: 'chat', to: '/chat', icon: MessageSquare, label: 'Team', description: 'The team room: chat with Chief and the agents', group: 'Room', defaultKey: '1', keywords: ['chat', 'messages', 'room', 'new chat'] },
+  { id: 'inbox', to: '/inbox', icon: Inbox, label: 'Inbox', description: 'Reports and agent posts', group: 'Room', defaultKey: '2', keywords: ['posts', 'reports', 'notifications'] },
   { id: 'agents', to: '/agents', icon: Bot, label: 'Agents', description: 'Manage your staff of agents', group: 'Team', defaultKey: 'a' },
-  { id: 'tasks', to: '/todo-lists', icon: ListTodo, label: 'Tasks', description: 'Workspace todo lists', group: 'Team', defaultKey: '7', keywords: ['todos', 'lists'] },
+  { id: 'tasks', to: '/todo-lists', icon: ListTodo, label: 'Tasks', description: 'Team todo lists', group: 'Team', defaultKey: '7', keywords: ['todos', 'lists'] },
   { id: 'scheduler', to: '/scheduler', icon: Clock, label: 'Scheduler', description: 'Automations and scheduled reports', group: 'Team', defaultKey: 'r', keywords: ['schedule', 'automation'] },
   { id: 'files', to: '/files', icon: FolderOpen, label: 'Files', description: 'Team folder and each agent\'s own folder', group: 'Team', defaultKey: '5', keywords: ['knowledge', 'files', 'directory', 'folder'] },
   { id: 'logs', to: '/logs', icon: FileText, label: 'Logs', description: 'Application and agent logs', group: 'More', defaultKey: 'o' },
