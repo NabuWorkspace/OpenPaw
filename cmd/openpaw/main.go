@@ -137,6 +137,8 @@ func main() {
 		logger.Fatal("Failed to load frontend assets: %v", err)
 	}
 
+	agents.SeedNewPresets(db, cfg.DataDir)
+
 	// Migrate existing agents to identity file system
 	if err := agents.MigrateExistingAgents(db, cfg.DataDir); err != nil {
 		logger.Error("Agent identity migration failed: %v", err)

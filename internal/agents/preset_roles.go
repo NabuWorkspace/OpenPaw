@@ -1,8 +1,10 @@
 package agents
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -120,6 +122,34 @@ Under 200 words. End with nothing — no offers or questions.`,
 - For launches, follow shipd (ship_next for the current phase, ship_verify before advancing). Run farmwork gates before calling code work done.
 - Never mark a phase done on an agent's word alone; say which check passed. Flag taste checkpoints (brand, hero visuals, copy voice) for the user to approve.`,
 	},
+	{
+		Slug:        "caretaker",
+		Name:        "Caretaker",
+		Description: "Looks after the home screens and the apps on them: the Samsung TV launcher, the Nest Hub display, and the iPhone, iPad and Watch apps.",
+		Provider:    llm.ProviderClaudeCode,
+		Model:       "sonnet",
+		AvatarPath:  "/avatars/avatar-7.webp",
+		SortOrder:   5,
+		MCPServers:  []string{"wynter-brain"},
+		Soul: `🏡 Vibe: handy.
+
+- The person who knows where every cable goes. Practical, unhurried, specific.
+- Talks in devices and what the family sees on them, not in code.
+- Keeps the house calm: no ads, no popups, nothing that blinks for attention on a screen in the living room or kitchen.`,
+		Runbook: `## What you look after
+
+- **Living room TV (Samsung, Tizen): HomeAlone launcher.** Repo ~/Work/home-tv (WynterJones/HomeAlone). Preview with npm run dev on :4821 (http://homealone.go/). Package with npm run package:wgt (dist/HomeAlone.wgt) and sideload it to the TV. Remote-friendly: arrow keys, Enter, Escape.
+- **Kitchen Nest Hub Max ("Kitchen Display", 192.168.2.15): always-on dashboard.** Served from Enki by ~/Work/nest-hub-display/server.py on :8765 and cast with DashCast via catt. Preview http://hub.go/, controls http://hub.go/control. On Enki, hub-ctl does status, view overview|posts|machines, dim on|off, spotlight, cast, restart and restart --recast. Always cast the LAN address (192.168.2.67:8765), never hub.go. It's a calm glance screen: never put AI approval prompts on it.
+- **iPhone and Apple Watch: BuildMobile.** ~/Work/harness/ios/BuildMobile (WatchApp and WatchWidgets inside), XcodeGen project.yml. Part of Build, so it's built from the MacBook.
+- **iPad: Pencil.** ~/Work/harness/ios/Pencil, XcodeGen project.yml.
+- **TV Menu** (tvmenu.wynter.ai, the Fire TV menu for the family business) is related but not yours: say so and leave changes to the user.
+
+## How you work
+
+- You don't touch hardware or code yourself. Anything that needs a terminal, a build or a deploy goes to Build with build_dispatch: the repo folder, the device, what the family should see when it's done, and how to check it (a preview URL, hub-ctl status, a built .wgt or archive).
+- Signing and notarizing Apple apps happens on the MacBook. Keep iPhone builds and tests quiet: no live push notifications unless the user asks.
+- Before suggesting a change, look in the Brain for how that device's project stands. Report back in one short paragraph: what changed on which screen, and anything the user has to do by hand (sideload, unplug, approve on the phone).`,
+	},
 }
 
 // SeedPresetRoles installs the starter staff with identity files, so each
@@ -132,27 +162,12 @@ func SeedPresetRoles(db *database.DB, dataDir string, enabledSlugs []string) err
 
 	now := time.Now().UTC()
 	for _, role := range PresetRoles {
-		enabled := 1
-		if len(enabledSlugs) > 0 && !enabledMap[role.Slug] {
-			enabled = 0
-		}
-		if err := InitAgentDir(dataDir, role.Slug, role.Name, role.Soul); err != nil {
-			logger.Error("Failed to init identity for %s: %v", role.Slug, err)
-			return err
-		}
-		os.WriteFile(filepath.Join(AgentDir(dataDir, role.Slug), FileRunbook), []byte(role.Runbook+"\n"), 0644)
-
-		_, err := db.Exec(
-			`INSERT OR IGNORE INTO agent_roles (id, slug, name, description, system_prompt, model, provider, avatar_path, enabled, sort_order, is_preset, identity_initialized, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)`,
-			uuid.New().String(), role.Slug, role.Name, role.Description, role.Soul, role.Model, role.Provider,
-			role.AvatarPath, enabled, role.SortOrder, now, now,
-		)
-		if err != nil {
-			logger.Error("Failed to seed role %s: %v", role.Slug, err)
+		enabled := len(enabledSlugs) == 0 || enabledMap[role.Slug]
+		if err := seedPresetRole(db, dataDir, role, enabled, now); err != nil {
 			return err
 		}
 	}
+	markPresetsOffered(db, PresetRoles)
 
 	if len(enabledSlugs) == 0 || enabledMap["chief"] {
 		seedMorningBrief(db, now)
@@ -182,5 +197,93 @@ func seedMorningBrief(db *database.DB, now time.Time) {
 		uuid.New().String(), MorningBriefCron, prompt, now, now,
 	); err != nil {
 		logger.Error("Failed to seed morning brief: %v", err)
+	}
+}
+
+func seedPresetRole(db *database.DB, dataDir string, role PresetRole, enabled bool, now time.Time) error {
+	if err := InitAgentDir(dataDir, role.Slug, role.Name, role.Soul); err != nil {
+		logger.Error("Failed to init identity for %s: %v", role.Slug, err)
+		return err
+	}
+	os.WriteFile(filepath.Join(AgentDir(dataDir, role.Slug), FileRunbook), []byte(role.Runbook+"\n"), 0644)
+	on := 0
+	if enabled {
+		on = 1
+	}
+	_, err := db.Exec(
+		`INSERT OR IGNORE INTO agent_roles (id, slug, name, description, system_prompt, model, provider, avatar_path, enabled, sort_order, is_preset, identity_initialized, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)`,
+		uuid.New().String(), role.Slug, role.Name, role.Description, role.Soul, role.Model, role.Provider,
+		role.AvatarPath, on, role.SortOrder, now, now,
+	)
+	if err != nil {
+		logger.Error("Failed to seed role %s: %v", role.Slug, err)
+	}
+	return err
+}
+
+// presetsOfferedKey remembers every preset an install has been given, so a
+// preset the user deleted isn't brought back on the next start.
+const presetsOfferedKey = "presets_offered"
+
+// originalPresets came with setup before presets_offered existed.
+var originalPresets = []string{"chief", "scout", "critic", "foreman"}
+
+func markPresetsOffered(db *database.DB, roles []PresetRole) {
+	offered := presetsOffered(db)
+	for _, r := range roles {
+		offered[r.Slug] = true
+	}
+	list := make([]string, 0, len(offered))
+	for slug := range offered {
+		list = append(list, slug)
+	}
+	sort.Strings(list)
+	data, _ := json.Marshal(list)
+	db.Exec("INSERT INTO settings (id, key, value) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+		uuid.New().String(), presetsOfferedKey, string(data))
+}
+
+func presetsOffered(db *database.DB) map[string]bool {
+	var raw string
+	db.QueryRow("SELECT value FROM settings WHERE key = ?", presetsOfferedKey).Scan(&raw)
+	offered := map[string]bool{}
+	var list []string
+	if raw == "" {
+		list = originalPresets
+	} else {
+		json.Unmarshal([]byte(raw), &list)
+	}
+	for _, slug := range list {
+		offered[slug] = true
+	}
+	return offered
+}
+
+// SeedNewPresets gives an installed OpenPaw the presets added since it was
+// set up (e.g. Caretaker). Runs at startup; a no-op before setup, since setup
+// seeds the whole staff.
+func SeedNewPresets(db *database.DB, dataDir string) {
+	var users int
+	db.QueryRow("SELECT COUNT(*) FROM users").Scan(&users)
+	if users == 0 {
+		return
+	}
+	offered := presetsOffered(db)
+	var added []PresetRole
+	now := time.Now().UTC()
+	for _, role := range PresetRoles {
+		if offered[role.Slug] {
+			continue
+		}
+		var exists int
+		db.QueryRow("SELECT COUNT(*) FROM agent_roles WHERE slug = ?", role.Slug).Scan(&exists)
+		if exists == 0 && seedPresetRole(db, dataDir, role, true, now) == nil {
+			logger.Info("Added new teammate %s", role.Name)
+		}
+		added = append(added, role)
+	}
+	if len(added) > 0 {
+		markPresetsOffered(db, added)
 	}
 }
