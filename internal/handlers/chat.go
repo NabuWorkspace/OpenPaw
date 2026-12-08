@@ -806,6 +806,47 @@ func (h *ChatHandler) attachedToolsSection(toolIDs []string, threadID string) st
 		"Use the `call_tool` tool to invoke them, preferring them over other tools where they fit the request:\n" + sb.String()
 }
 
+// ThreadEngine is the chat's own engine and model ("" = each agent's own).
+type threadEngine struct {
+	Engine string `json:"engine"`
+	Model  string `json:"model"`
+}
+
+// GetThreadEngine returns the engine and model this chat answers with.
+func (h *ChatHandler) GetThreadEngine(w http.ResponseWriter, r *http.Request) {
+	var te threadEngine
+	if err := h.db.QueryRow("SELECT engine, model FROM chat_threads WHERE id = ?", chi.URLParam(r, "id")).Scan(&te.Engine, &te.Model); err != nil {
+		writeError(w, http.StatusNotFound, "chat not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, te)
+}
+
+// UpdateThreadEngine sets the engine and model for this chat from the composer.
+func (h *ChatHandler) UpdateThreadEngine(w http.ResponseWriter, r *http.Request) {
+	var te threadEngine
+	if err := decodeJSON(r, &te); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	switch te.Engine {
+	case "", llm.ProviderClaudeCode, llm.ProviderCodex, llm.ProviderAntigravity:
+	default:
+		writeError(w, http.StatusBadRequest, "unknown engine")
+		return
+	}
+	if te.Engine == "" {
+		te.Model = ""
+	}
+	te.Model = strings.TrimSpace(te.Model)
+	res, err := h.db.Exec("UPDATE chat_threads SET engine = ?, model = ? WHERE id = ?", te.Engine, te.Model, chi.URLParam(r, "id"))
+	if n, _ := res.RowsAffected(); err != nil || n == 0 {
+		writeError(w, http.StatusNotFound, "chat not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, te)
+}
+
 func (h *ChatHandler) ThreadStats(w http.ResponseWriter, r *http.Request) {
 	threadID := chi.URLParam(r, "id")
 

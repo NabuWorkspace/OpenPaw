@@ -215,6 +215,8 @@ func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpR
 				r.Delete("/threads/{id}", chatHandler.DeleteThread)
 				r.Get("/threads/{id}/status", chatHandler.ThreadStatus)
 				r.Get("/threads/{id}/stats", chatHandler.ThreadStats)
+				r.Get("/threads/{id}/engine", chatHandler.GetThreadEngine)
+				r.Put("/threads/{id}/engine", chatHandler.UpdateThreadEngine)
 				r.Get("/threads/{id}/messages", chatHandler.GetMessages)
 				r.Post("/threads/{id}/messages", chatHandler.SendMessage)
 				r.Post("/threads/{id}/compact", chatHandler.CompactThread)

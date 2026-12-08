@@ -6,7 +6,7 @@ import { useParams, useNavigate } from 'react-router';
 import {
   Plus, MessageSquare, ArrowUp,
   ChevronDown, ChevronLeft, ChevronRight, ChevronUp, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Loader2, Trash2, Pencil, Check, X,
-  Minimize2, Square, Users, AlertTriangle,
+ Square, Users, AlertTriangle,
   Paperclip, FolderOpen, FolderPlus, ListTodo, Bot, CircleCheck, CircleDot, Pin, Sparkles,
   Clock, CornerDownLeft,
 } from 'lucide-react';
@@ -20,7 +20,8 @@ import { todoApi, threadPins } from '../lib/api-helpers';
 import { CLI_CONTEXT_LIMIT } from '../lib/provider';
 import type { TodoItem, ThreadPin } from '../lib/types';
 import { useToast } from '../components/Toast';
-import { ProviderSwitcher } from '../components/chat/ProviderSwitcher';
+import { EnginePicker } from '../components/chat/EnginePicker';
+import { ContextRing } from '../components/chat/ContextRing';
 import { useAuth } from '../contexts/AuthContext';
 import { useWebSocket } from '../lib/useWebSocket';
 import { timeAgo, getToolDetail, resolveMessageRole } from '../lib/chatUtils';
@@ -51,6 +52,20 @@ interface QueuedMessage {
   attachments: File[];
   images: { image: PastedImage; preview: string }[];
   directories: string[];
+}
+
+/** Corner remove button on an attachment; floats in on hover, always shown on touch. */
+function RemoveChip({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`Remove ${label}`}
+      className="absolute -right-1.5 -top-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-full border border-white/[0.18] bg-surface-2 text-text-1 opacity-0 shadow transition-opacity hover:bg-surface-3 hover:text-text-0 focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 cursor-pointer"
+    >
+      <X className="h-3 w-3" aria-hidden="true" />
+    </button>
+  );
 }
 
 export function Chat() {
@@ -239,6 +254,12 @@ export function Chat() {
     // Only swallow the paste once we know there is an image: pasting text into
     // the box must keep working normally.
     e.preventDefault();
+    await addImages(files);
+  };
+
+  // Images are uploaded straight away and shown as thumbnails; anything else
+  // rides along as a file chip.
+  const addImages = async (files: File[]) => {
     setPastingImage(true);
     try {
       for (const file of files) {
@@ -253,6 +274,16 @@ export function Chat() {
       setPastingImage(false);
     }
   };
+
+  const addFiles = (files: File[]) => {
+    const images = files.filter(f => f.type.startsWith('image/'));
+    const others = files.filter(f => !f.type.startsWith('image/'));
+    if (others.length) setPendingAttachments(prev => [...prev, ...others]);
+    if (images.length) void addImages(images);
+  };
+
+  const [dragging, setDragging] = useState(false);
+  const dragDepthRef = useRef(0);
 
   const removePastedImage = (id: string) => {
     setPastedImages(prev => {
@@ -297,10 +328,21 @@ export function Chat() {
   const [compacting, setCompacting] = useState(false);
   const [showCompactConfirm, setShowCompactConfirm] = useState(false);
   const [members, setMembers] = useState<ThreadMember[]>([]);
-  const showRightPanel = chatPanel;
+  // On a phone the panel is a drawer over the chat: it starts closed each
+  // visit rather than following the desktop's remembered setting.
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 767px)').matches);
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = () => setNarrow(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  const [phonePanel, setPhonePanel] = useState(false);
+  const showRightPanel = narrow ? phonePanel : chatPanel;
   const setShowRightPanel = (next: boolean | ((v: boolean) => boolean)) => {
     const value = typeof next === 'function' ? next(showRightPanel) : next;
-    setViewToggle('chatPanel', value);
+    if (narrow) setPhonePanel(value);
+    else setViewToggle('chatPanel', value);
   };
   const [rightPanelCollapsed, setRightPanelCollapsedState] = useState(() => localStorage.getItem('openpaw_chat_panel_collapsed') === '1');
   const setRightPanelCollapsed = (v: boolean) => {
@@ -1180,8 +1222,10 @@ export function Chat() {
       <Header title="Chats"
         actions={
           <>
-            {/* Desktop pane visibility is driven by the header's view-options
-                menu. The buttons below are the mobile-only drawer controls. */}
+            {/* Desktop panes collapse from their own chevrons (and the view
+                menu); the chat's lives here so it never covers a message.
+                The drawer buttons after it are mobile-only. */}
+            {!chatCollapsed && <CollapseButton label="Chat" side="left" onCollapse={() => setViewToggle('chat', false)} />}
             <button onClick={() => setShowThreads(!showThreads)} className="md:hidden p-2 rounded-lg text-text-2 hover:bg-surface-2 transition-colors cursor-pointer" aria-label={showThreads ? 'Hide chat threads' : 'Show chat threads'}>
               {showThreads ? <PanelLeftClose className="w-5 h-5" aria-hidden="true" /> : <PanelLeftOpen className="w-5 h-5" aria-hidden="true" />}
             </button>
@@ -1319,28 +1363,6 @@ export function Chat() {
         <div className={`flex-1 min-w-0 flex flex-col overflow-hidden relative ${chatCollapsed ? 'md:hidden' : ''}`}>
           {activeThread ? (
             <>
-              {(
-                <div className={`${hasMessages ? 'flex' : 'hidden md:flex'} flex-wrap items-center gap-x-3 gap-y-1 px-3 md:px-4 py-1.5 border-b border-border-0 bg-surface-1/80 text-[11px] text-text-3`}>
-                  <CollapseButton label="Chat" side="left" onCollapse={() => setViewToggle('chat', false)} className="-ml-1.5 p-1" />
-                  {/* The lifetime token total and the context meter used to sit
-                      here. Two unrelated numbers side by side read as one
-                      broken stat ("1.6M used" next to "4k / 1.0M"), and the
-                      context figure only matters as it approaches the limit —
-                      which the warning banner below already announces. */}
-                  {hasMessages && <div className="flex items-center gap-1 ml-auto">
-                    <button
-                      onClick={() => setShowCompactConfirm(true)}
-                      disabled={compacting}
-                      className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium text-text-2 hover:text-text-1 hover:bg-surface-2 transition-colors cursor-pointer disabled:opacity-50"
-                      title="Compact chat"
-                      aria-label="Compact chat"
-                    >
-                      {compacting ? <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" /> : <Minimize2 className="w-3 h-3" aria-hidden="true" />}
-                      <span className="hidden sm:inline">Compact</span>
-                    </button>
-                  </div>}
-                </div>
-              )}
               {threadStats && ctxLimit > 0 && ctxPct >= 0.8 && (
                 <div className={`flex items-center gap-2 px-3 md:px-4 py-2 border-b text-xs ${
                   ctxPct >= 1
@@ -1578,8 +1600,8 @@ export function Chat() {
                   </div>
                 </div>
               ) : (
-              <div ref={composerAreaRef} className="relative z-10 shrink-0 p-3 md:p-4 border-t border-white/[0.06] bg-black/40 backdrop-blur-xl">
-                <div className="max-w-[960px] mx-auto relative">
+              <div ref={composerAreaRef} className="relative z-10 shrink-0 bg-gradient-to-t from-black/60 via-black/35 to-transparent px-3 pb-3 pt-6 md:px-4 md:pb-4">
+                <div className="max-w-[840px] mx-auto relative">
                   {/* Mention @ autocomplete dropdown */}
                   {mentionOpen && filteredMentionRoles.length > 0 && (
                     <div className="absolute bottom-full left-0 right-0 mb-1 rounded-xl border border-border-1 bg-surface-1 shadow-xl shadow-black/20 overflow-hidden z-50 max-h-64 overflow-y-auto" role="listbox" aria-label="Mention agents">
@@ -1645,77 +1667,69 @@ export function Chat() {
                     </div>
                   )}
                   <div
-                    /* overflow-visible, not hidden: the attachment strips are
-                       pulled above the top edge and would otherwise be clipped.
-                       Nothing inside paints into the rounded corners, so there
-                       is nothing left for the clip to do. */
-                    className="rounded-2xl border border-border-1 bg-surface-1 shadow-lg shadow-black/10 focus-within:border-text-3 transition-colors"
+                    className="op-prompt-box relative rounded-2xl bg-surface-1"
+                    data-dragging={dragging ? 'true' : undefined}
+                    onDragEnter={(e) => { e.preventDefault(); dragDepthRef.current += 1; setDragging(true); }}
                     onDragOver={(e) => e.preventDefault()}
+                    onDragLeave={(e) => {
+                      e.preventDefault();
+                      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+                      if (dragDepthRef.current === 0) setDragging(false);
+                    }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      if (e.dataTransfer.files.length > 0) {
-                        setPendingAttachments(prev => [...prev, ...Array.from(e.dataTransfer.files)]);
-                      }
+                      dragDepthRef.current = 0;
+                      setDragging(false);
+                      addFiles(Array.from(e.dataTransfer.files));
                     }}
                   >
-                  {/* Pasted image thumbnails — shown as previews rather than
-                      filename chips, because the whole point of pasting a
-                      screenshot is seeing that the right one landed. */}
-                  {(pastedImages.length > 0 || pastingImage) && (
-                    // -mt-4 against the h-16 thumbnails lifts them by exactly
-                    // a quarter of their height, so they straddle the top edge.
-                    <div className="relative z-10 flex flex-wrap gap-2 px-3 -mt-4 mb-1">
+                  {dragging && (
+                    <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl bg-surface-0/80 backdrop-blur-[2px]">
+                      <span className="inline-flex items-center gap-2 rounded-xl border border-accent-primary/40 bg-accent-muted px-3.5 py-2 text-sm font-medium text-accent-text">
+                        <Paperclip className="h-4 w-4" aria-hidden="true" />
+                        Drop to attach
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Context sits on the top border, out of the way of typing. */}
+                  {hasMessages && (
+                    <div className="absolute -top-[14px] right-3.5 z-20">
+                      <ContextRing used={ctxUsed} limit={ctxLimit} compacting={compacting} onCompact={() => setShowCompactConfirm(true)} />
+                    </div>
+                  )}
+
+                  {/* Attachments: images as thumbnails, files and folders as chips. */}
+                  {(pastedImages.length > 0 || pastingImage || pendingAttachments.length > 0 || attachedDirectories.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-2 px-4 pt-4">
                       {pastedImages.map(({ image, preview }) => (
-                        <div key={image.id} className="relative group">
+                        <div key={image.id} className="group relative">
                           <img
                             src={preview}
                             alt={image.name}
                             title={image.path}
-                            className="h-16 w-16 rounded-lg object-cover border border-border-1"
+                            className="h-14 max-w-[184px] rounded-xl bg-surface-0 object-contain p-0.5 ring-1 ring-white/[0.14] shadow-[0_4px_14px_rgba(0,0,0,0.35)]"
                           />
-                          <button
-                            onClick={() => removePastedImage(image.id)}
-                            aria-label={`Remove ${image.name}`}
-                            className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-surface-0 border border-border-1 text-text-2 hover:text-text-0 hover:bg-surface-2 flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
-                          >
-                            <X className="w-3 h-3" aria-hidden="true" />
-                          </button>
+                          <RemoveChip label={image.name} onClick={() => removePastedImage(image.id)} />
                         </div>
                       ))}
                       {pastingImage && (
-                        <div className="h-16 w-16 rounded-lg border border-dashed border-border-1 flex items-center justify-center">
-                          <Loader2 className="w-4 h-4 text-text-3 animate-spin" aria-hidden="true" />
+                        <div className="flex h-14 w-14 items-center justify-center rounded-xl ring-1 ring-dashed ring-white/[0.14]">
+                          <Loader2 className="h-4 w-4 animate-spin text-text-3" aria-hidden="true" />
                         </div>
                       )}
-                    </div>
-                  )}
-
-                  {/* Pending attachments strip */}
-                  {(pendingAttachments.length > 0 || attachedDirectories.length > 0) && (
-                    // Same quarter-height lift, scaled to the ~26px chips.
-                    <div className="relative z-10 flex flex-wrap gap-1.5 px-3 -mt-1.5 mb-1">
                       {attachedDirectories.map((dir, i) => (
-                        <span key={`dir-${i}`} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-3 text-text-2 text-xs font-medium">
-                          <FolderOpen className="w-3 h-3" />
+                        <span key={`dir-${i}`} className="group relative inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 text-xs font-medium text-text-1">
+                          <FolderOpen className="h-3.5 w-3.5 text-text-2" aria-hidden="true" />
                           {dir.split('/').filter(Boolean).pop() || dir}
-                          <button
-                            onClick={() => setAttachedDirectories(prev => prev.filter((_, j) => j !== i))}
-                            className="ml-0.5 hover:text-red-400 cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
+                          <RemoveChip label={dir} onClick={() => setAttachedDirectories(prev => prev.filter((_, j) => j !== i))} />
                         </span>
                       ))}
                       {pendingAttachments.map((file, i) => (
-                        <span key={`att-${i}`} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-3 text-text-2 text-xs font-medium">
-                          <Paperclip className="w-3 h-3" />
-                          {file.name}
-                          <button
-                            onClick={() => setPendingAttachments(prev => prev.filter((_, j) => j !== i))}
-                            className="ml-0.5 hover:text-red-400 cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
+                        <span key={`att-${i}`} className="group relative inline-flex h-9 max-w-[220px] items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 text-xs font-medium text-text-1">
+                          <Paperclip className="h-3.5 w-3.5 flex-shrink-0 text-text-2" aria-hidden="true" />
+                          <span className="truncate">{file.name}</span>
+                          <RemoveChip label={file.name} onClick={() => setPendingAttachments(prev => prev.filter((_, j) => j !== i))} />
                         </span>
                       ))}
                     </div>
@@ -1748,42 +1762,39 @@ export function Chat() {
                         },
                       });
                     }}
-                    placeholder="Ask anything…"
+                    placeholder="Ask anything, or @ a teammate…"
                     aria-label="Type a message"
                     aria-keyshortcuts="Enter"
                     /* Never disabled: typing ahead is the point of the queue,
                        and Enter during a turn queues rather than double-sends. */
-                    rows={2}
-                    className="w-full resize-none bg-transparent text-text-0 text-base font-medium placeholder:font-normal placeholder:text-text-3 px-4 pt-3 pb-1 focus:outline-none focus:ring-0 focus:border-transparent border-none shadow-none min-h-[56px]"
+                    rows={1}
+                    className="block w-full resize-none border-none bg-transparent px-5 pb-2 pt-4 text-base font-medium leading-[1.5] text-text-0 shadow-none placeholder:font-normal placeholder:text-text-3 focus:border-transparent focus:outline-none focus:ring-0 md:text-[17px] min-h-[58px]"
                     style={{ maxHeight: '350px' }}
                   />
-                  <div
-                    className="px-4 pb-0.5 text-[10px] leading-4 text-text-3"
-                    aria-label="Message shortcuts"
-                  >
-                    <span className="font-medium text-text-2">@</span> agents
-                  </div>
-                  <div className="flex items-center justify-between px-3 pb-2.5 pt-1">
-                    <div className="flex items-center gap-1">
-                      <label className="p-1.5 rounded-lg text-text-3 hover:text-text-1 hover:bg-surface-2 transition-colors cursor-pointer" title="Attach file" aria-label="Attach file">
-                        <Paperclip className="w-4 h-4" aria-hidden="true" />
+                  <div className="flex items-center justify-between gap-2 px-3 pb-3 pt-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <EnginePicker threadId={activeThread!} />
+                    </div>
+                    <div className="flex flex-shrink-0 items-center gap-1">
+                      <label className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-text-2 transition-colors hover:bg-white/[0.07] hover:text-text-0 cursor-pointer focus-within:ring-2 focus-within:ring-accent-primary" title="Attach images or files">
+                        <Paperclip className="h-4 w-4" aria-hidden="true" />
+                        <span className="sr-only">Attach images or files</span>
                         <input
                           ref={attachInputRef}
                           type="file"
                           multiple
-                          className="hidden"
+                          className="sr-only"
                           onChange={(e) => {
-                            if (e.target.files) {
-                              setPendingAttachments(prev => [...prev, ...Array.from(e.target.files!)]);
-                            }
+                            if (e.target.files) addFiles(Array.from(e.target.files));
                             e.target.value = '';
                           }}
                         />
                       </label>
                       <button
-                        className="p-1.5 rounded-lg text-text-3 hover:text-text-1 hover:bg-surface-2 transition-colors cursor-pointer"
-                        title="Attach directory"
-                        aria-label="Attach directory"
+                        type="button"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-text-2 transition-colors hover:bg-white/[0.07] hover:text-text-0 cursor-pointer"
+                        title="Attach a folder"
+                        aria-label="Attach a folder"
                         onClick={async () => {
                           try {
                             const result = await api.post<{ path: string }>('/system/pick-folder', {});
@@ -1795,45 +1806,46 @@ export function Chat() {
                           }
                         }}
                       >
-                        <FolderPlus className="w-4 h-4" aria-hidden="true" />
+                        <FolderPlus className="h-4 w-4" aria-hidden="true" />
                       </button>
-                      <span className="w-px h-4 bg-border-0 mx-0.5" aria-hidden="true" />
-                      <ProviderSwitcher />
-                    </div>
-                    {(thinking || isStreaming) ? (
-                      <div className="flex items-center gap-1.5">
-                        {/* Queueing keeps its own button rather than replacing
-                            Stop: interrupting and lining up the next message are
-                            opposite intents and must not share a target. */}
-                        {input.trim() && (
+                      {(thinking || isStreaming) ? (
+                        <>
+                          {/* Queueing keeps its own button rather than replacing
+                              Stop: interrupting and lining up the next message are
+                              opposite intents and must not share a target. */}
+                          {input.trim() && (
+                            <button
+                              type="button"
+                              onClick={sendMessage}
+                              className="op-orb op-orb--queue ml-1 inline-flex h-8 w-8 items-center justify-center rounded-xl cursor-pointer"
+                              title="Queue: sends when this reply finishes"
+                              aria-label="Queue message"
+                            >
+                              <CornerDownLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
                           <button
-                            onClick={sendMessage}
-                            className="flex items-center justify-center w-8 h-8 rounded-full bg-surface-3 text-text-1 hover:bg-accent-primary hover:text-white transition-all cursor-pointer flex-shrink-0"
-                            title="Queue — sends when this reply finishes"
-                            aria-label="Queue message"
+                            type="button"
+                            onClick={stopThread}
+                            className="op-orb op-orb--stop ml-1 inline-flex h-8 w-8 items-center justify-center rounded-xl cursor-pointer"
+                            title="Stop"
+                            aria-label="Stop generation"
                           >
-                            <CornerDownLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                            <Square className="h-3 w-3 fill-current" aria-hidden="true" />
                           </button>
-                        )}
+                        </>
+                      ) : (
                         <button
-                          onClick={stopThread}
-                          className="flex items-center justify-center w-8 h-8 rounded-full bg-surface-3 text-text-1 transition-all cursor-pointer flex-shrink-0 hover:bg-danger hover:text-white"
-                          title="Stop"
-                          aria-label="Stop generation"
+                          type="button"
+                          onClick={sendMessage}
+                          disabled={!input.trim() || sending}
+                          className="op-orb op-orb--send ml-1 inline-flex h-8 w-8 items-center justify-center rounded-xl cursor-pointer"
+                          aria-label="Send message"
                         >
-                          <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                          {sending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />}
                         </button>
-                      </div>
-                    ) : (
-                      <button
-                        onClick={sendMessage}
-                        disabled={!input.trim() || sending}
-                        className="flex items-center justify-center w-8 h-8 rounded-full bg-accent-primary text-white disabled:opacity-30 disabled:cursor-not-allowed transition-all cursor-pointer flex-shrink-0 hover:bg-accent-hover"
-                        aria-label="Send message"
-                      >
-                        {sending ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="w-4 h-4" aria-hidden="true" />}
-                      </button>
-                    )}
+                      )}
+                    </div>
                   </div>
                   </div>
                 </div>

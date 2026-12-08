@@ -135,9 +135,7 @@ func (h *AgentRolesHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "slug must be lowercase alphanumeric with hyphens")
 		return
 	}
-	if req.Model == "" {
-		req.Model = "anthropic/claude-haiku-4-5"
-	}
+	// A blank model means the engine's own default.
 	if req.WorkspaceID != nil && *req.WorkspaceID == "" {
 		req.WorkspaceID = nil
 	}

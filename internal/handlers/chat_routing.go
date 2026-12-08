@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/openpaw/openpaw/internal/agents"
+	llm "github.com/openpaw/openpaw/internal/llm"
 	"github.com/openpaw/openpaw/internal/logger"
 	"github.com/openpaw/openpaw/internal/models"
 )
@@ -333,6 +334,16 @@ func (h *ChatHandler) handleRoleChatWithDepth(ctx context.Context, threadID, con
 	// context through RoleChat and all of its tools/delegation without changing
 	// the app-wide provider used by the gateway or other concurrent agents.
 	ctx = agents.WithProvider(ctx, providerOverride)
+	// The chat's own pick from the composer wins over the agent's engine.
+	// Hermes is a remote teammate, not an engine, so it keeps answering itself.
+	if providerOverride != llm.ProviderHermes {
+		var engine, engineModel string
+		h.db.QueryRow("SELECT engine, model FROM chat_threads WHERE id = ?", threadID).Scan(&engine, &engineModel)
+		if engine != "" {
+			ctx = agents.WithProvider(ctx, engine)
+			model = engineModel
+		}
+	}
 
 	// If identity system is initialized, assemble prompt from files
 	var agentDir string

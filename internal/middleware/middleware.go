@@ -18,10 +18,10 @@ import (
 type contextKey string
 
 const (
-	UserIDKey    contextKey = "userID"
-	UsernameKey  contextKey = "username"
+	UserIDKey      contextKey = "userID"
+	UsernameKey    contextKey = "username"
 	localClientKey contextKey = "localClient"
-	RequestIDKey contextKey = "requestID"
+	RequestIDKey   contextKey = "requestID"
 )
 
 func RequestID(next http.Handler) http.Handler {
@@ -288,4 +288,3 @@ func SetCSRFCookie(w http.ResponseWriter, r *http.Request) string {
 	})
 	return token
 }
-
