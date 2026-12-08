@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/openpaw/openpaw/internal/agents"
 	"github.com/openpaw/openpaw/internal/database"
 	"github.com/openpaw/openpaw/internal/models"
 )
@@ -322,4 +324,37 @@ func (h *NotificationsHandler) OpenAsChat(w http.ResponseWriter, r *http.Request
 	h.notifyChanged("notification_read")
 
 	writeJSON(w, http.StatusOK, map[string]string{"thread_id": threadID})
+}
+
+// ReportsToBuild reports whether the user sends reports to Build's inbox
+// instead of keeping OpenPaw's own Inbox.
+func ReportsToBuild(db *database.DB) bool {
+	var v string
+	db.QueryRow("SELECT value FROM settings WHERE key = 'reports_to_build'").Scan(&v)
+	return v == "true"
+}
+
+// ForwardReportToBuild sends one Inbox report to Build. The local copy
+// stays, so agents can still read and update their reports.
+func ForwardReportToBuild(ctx context.Context, db *database.DB, build *agents.BuildClient, id string) error {
+	var n models.Notification
+	if err := scanNotification(db.QueryRow(`SELECT `+notificationColumns+` FROM notifications WHERE id = ?`, id), &n); err != nil {
+		return err
+	}
+	body := n.Body
+	if strings.TrimSpace(n.Detail) != "" {
+		body = n.Detail
+	}
+	title := n.Title
+	if n.SourceAgentSlug != "" {
+		var name string
+		db.QueryRow("SELECT name FROM agent_roles WHERE slug = ?", n.SourceAgentSlug).Scan(&name)
+		if name != "" && !strings.Contains(strings.ToLower(title), strings.ToLower(name)) {
+			title = name + " · " + title
+		}
+	}
+	return build.PostReport(ctx, agents.BuildReport{
+		ID: n.ID, Title: title, Summary: n.Body, Body: body,
+		Priority: n.Priority, JobID: n.SourceID, RunAt: n.CreatedAt,
+	})
 }

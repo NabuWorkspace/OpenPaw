@@ -50,7 +50,8 @@ import { EngineModels } from "../components/settings/EngineModels";
 import { HermesCard } from "../components/settings/HermesCard";
 import { ENGINES, engineLabel, engineReady, fetchEngineInfo, type EngineInfo } from "../lib/provider";
 import { useHotkeys, type HotkeysValue } from "../contexts/hotkeys";
-import { APP_NAV_ITEMS, hotkeyLabel, navigationHotkeyLabel, type HotkeyModifier } from "../lib/app-navigation";
+import { hotkeyLabel, navigationHotkeyLabel, type HotkeyModifier } from "../lib/app-navigation";
+import { saveReportsToBuild, useNavItems, useReportsToBuild } from "../hooks/useReportsToBuild";
 
 const TABS = [
   { id: "profile", label: "Profile", icon: User },
@@ -340,6 +341,7 @@ function KeyboardTabForm({ hotkeys }: { hotkeys: HotkeysValue }) {
   const [showBadges, setShowBadges] = useState(hotkeys.showBadges);
   const [modifier, setModifier] = useState<HotkeyModifier>(hotkeys.modifier);
   const [bindings, setBindings] = useState<Record<string, string>>(hotkeys.bindings);
+  const navItems = useNavItems();
   const [saving, setSaving] = useState(false);
 
   const duplicates = useMemo(() => {
@@ -411,7 +413,7 @@ function KeyboardTabForm({ hotkeys }: { hotkeys: HotkeysValue }) {
           </p>
         </div>
         <div className="divide-y divide-border-0 overflow-hidden rounded-xl border border-border-0">
-          {APP_NAV_ITEMS.map(item => {
+          {navItems.map(item => {
             const value = bindings[item.id] || "";
             const duplicate = duplicates.has(value.toLowerCase());
             return (
@@ -462,6 +464,52 @@ function KeyboardTab() {
   return <KeyboardTabForm key={settingsKey} hotkeys={hotkeys} />;
 }
 
+/** Where agent reports land: OpenPaw's Inbox, or Build's when the user lives there. */
+function ReportsDestinationCard() {
+  const { toast } = useToast();
+  const toBuild = useReportsToBuild();
+  const [saving, setSaving] = useState(false);
+
+  const change = async (next: boolean) => {
+    setSaving(true);
+    try {
+      const sent = await saveReportsToBuild(next);
+      toast(
+        "success",
+        next
+          ? sent > 0
+            ? `Reports now go to Build. Sent ${sent} unread across.`
+            : "Reports now go to Build"
+          : "Reports now stay in OpenPaw's Inbox",
+      );
+    } catch (err) {
+      toast("error", err instanceof Error ? err.message : "Couldn't change where reports go");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card>
+      <h3 className="text-sm font-semibold text-text-1 mb-4">Reports</h3>
+      <div className="flex items-center justify-between gap-4 p-4 rounded-lg bg-surface-2">
+        <div>
+          <p className="text-sm font-medium text-text-1">Send reports to Build</p>
+          <p className="text-xs text-text-3">
+            Agent reports show up in Build&apos;s inbox, and OpenPaw&apos;s Inbox is hidden
+          </p>
+        </div>
+        <Toggle
+          enabled={toBuild}
+          onChange={change}
+          disabled={saving}
+          label="Send reports to Build"
+        />
+      </div>
+    </Card>
+  );
+}
+
 function NotificationsTab() {
   const { toast } = useToast();
   const [soundEnabled, setSoundEnabled] = useState(isNotificationSoundEnabled);
@@ -487,6 +535,8 @@ function NotificationsTab() {
 
   return (
     <div className="space-y-6">
+      <ReportsDestinationCard />
+
       <Card>
         <h3 className="text-sm font-semibold text-text-1 mb-4">Sound</h3>
         <div className="flex items-center justify-between p-4 rounded-lg bg-surface-2">

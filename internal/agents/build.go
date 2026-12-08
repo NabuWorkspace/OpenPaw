@@ -129,6 +129,31 @@ func (c *BuildClient) Notify(ctx context.Context, title, body, dedupeKey string)
 	}, nil)
 }
 
+// BuildReport is one inbox report sent to Build's reports inbox.
+type BuildReport struct {
+	ID       string
+	Title    string
+	Summary  string
+	Body     string
+	Priority string // OpenPaw priority: low | normal | high
+	JobID    string
+	RunAt    time.Time
+}
+
+// PostReport files a report in Build's reports inbox, next to Hermes'.
+// Posting the same id again replaces it.
+func (c *BuildClient) PostReport(ctx context.Context, r BuildReport) error {
+	priority := "fyi"
+	if r.Priority == "high" {
+		priority = "needs_you"
+	}
+	return c.do(ctx, http.MethodPost, "/api/reports", map[string]interface{}{
+		"source": "openpaw", "sourceLabel": "OpenPaw", "id": r.ID,
+		"jobId": r.JobID, "jobName": r.Title, "summary": r.Summary, "body": r.Body,
+		"priority": priority, "runAt": r.RunAt.UTC().Format(time.RFC3339),
+	}, nil)
+}
+
 func BuildBuildToolDefs() []llm.ToolDef {
 	return []llm.ToolDef{
 		databaseToolDef("build_dispatch",

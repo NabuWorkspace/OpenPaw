@@ -6,6 +6,7 @@ import { User, LogOut, Camera, Settings2, Check } from "lucide-react";
 import { useConnectionStatus } from "../hooks/useConnectionStatus";
 import { useDesign } from "../contexts/DesignContext";
 import { NotificationBell } from "./NotificationBell";
+import { useReportsToBuild } from "../hooks/useReportsToBuild";
 import { MobileWorkspaceSwitcher } from "./MobileWorkspaceSwitcher";
 import { startWindowDrag } from "../lib/tauri";
 import { useViewToggles, type ViewToggleKey } from "../contexts/viewToggles";
@@ -82,6 +83,7 @@ function ViewTogglesMenu() {
 
 export function Header({ title, count, actions, hideTitleOnMobile }: HeaderProps) {
   const connected = useConnectionStatus();
+  const reportsToBuild = useReportsToBuild();
   const { showMascot } = useDesign();
   const { user, logout, refreshUser } = useAuth();
   const navigate = useNavigate();
@@ -192,7 +194,7 @@ export function Header({ title, count, actions, hideTitleOnMobile }: HeaderProps
             </span>
           )}
 
-          <NotificationBell />
+          {!reportsToBuild && <NotificationBell />}
 
           <ViewTogglesMenu />
 

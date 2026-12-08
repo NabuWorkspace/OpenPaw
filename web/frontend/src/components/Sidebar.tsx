@@ -31,6 +31,7 @@ import { Button } from "./Button";
 import { useActiveChats } from "../hooks/useActiveChats";
 import { useActiveEngineLabel } from "../lib/provider";
 import { useHotkeys } from "../contexts/hotkeys";
+import { useReportsToBuild } from "../hooks/useReportsToBuild";
 import { navigationHotkeyLabel } from "../lib/app-navigation";
 
 function HotkeyBadge({ itemId }: { itemId: string }) {
@@ -511,6 +512,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({ collapsed }: SidebarProps) {
+  const reportsToBuild = useReportsToBuild();
   const engine = useActiveEngineLabel();
   const unread = useUnreadCount();
   const workingChats = useActiveChats().length;
@@ -544,7 +546,7 @@ export function Sidebar({ collapsed }: SidebarProps) {
           <div key={gi}>
             <div className="mx-3 my-2 border-b border-border-0" />
             <div className="space-y-0.5">
-              {group.items.map((item) => (
+              {group.items.filter(item => !(reportsToBuild && item.to === "/inbox")).map((item) => (
                 <NavLink
                   key={item.to}
                   to={item.to}

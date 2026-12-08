@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { NavLink, useLocation } from 'react-router';
 import { MoreHorizontal } from 'lucide-react';
 import { APP_NAV_ITEMS } from '../lib/app-navigation';
+import { useReportsToBuild } from '../hooks/useReportsToBuild';
 
 const primaryItems = [
   { ...APP_NAV_ITEMS.find((item) => item.id === 'chat')!, label: 'Chat' },
@@ -11,14 +12,20 @@ const primaryItems = [
 
 const primaryIds = new Set(primaryItems.map((item) => item.id));
 const moreItems = APP_NAV_ITEMS.filter((item) => !primaryIds.has(item.id));
+// With reports going to Build, Files takes the Inbox's slot.
+const buildPrimaryItems = primaryItems.map(item => item.id === 'inbox' ? APP_NAV_ITEMS.find(nav => nav.id === 'files')! : item);
+const buildMoreItems = moreItems.filter(item => item.id !== 'files');
 
 export function BottomNav() {
+  const toBuild = useReportsToBuild();
+  const primary = toBuild ? buildPrimaryItems : primaryItems;
+  const more = toBuild ? buildMoreItems : moreItems;
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const { pathname } = location;
 
-  const isMoreActive = moreItems.some(item => pathname.startsWith(item.to));
+  const isMoreActive = more.some(item => pathname.startsWith(item.to));
 
   useEffect(() => {
     function handleClick(e: MouseEvent) {
@@ -44,7 +51,7 @@ export function BottomNav() {
   return (
     <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-surface-1/95 backdrop-blur-sm border-t border-border-0 z-40 safe-bottom">
       <div className="grid h-14 grid-cols-4 items-center px-1">
-        {primaryItems.map(item => (
+        {primary.map(item => (
           <NavLink
             key={item.to}
             to={item.to}
@@ -84,7 +91,7 @@ export function BottomNav() {
                 className="absolute bottom-full right-1 mb-2 max-h-[min(70dvh,30rem)] w-52 overflow-y-auto overscroll-contain rounded-xl border border-border-0 bg-surface-1 py-1.5 shadow-2xl z-50"
                 role="menu"
               >
-                {moreItems.map(item => (
+                {more.map(item => (
                   <NavLink
                     key={item.to}
                     to={item.to}

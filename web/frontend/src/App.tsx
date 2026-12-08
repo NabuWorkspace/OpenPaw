@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { DesignProvider } from './contexts/DesignContext';
 import { ToastProvider } from './components/Toast';
 import { Layout } from './components/Layout';
+import { useReportsToBuild } from './hooks/useReportsToBuild';
 import { LoadingSpinner } from './components/LoadingSpinner';
 
 const Login = lazy(() => import('./pages/Login').then(m => ({ default: m.Login })));
@@ -58,6 +59,10 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function InboxRoute() {
+  return useReportsToBuild() ? <Navigate to="/chat" replace /> : <Inbox />;
+}
+
 function AppRoutes() {
   return (
     <Suspense fallback={<LoadingSpinner fullPage message="Loading..." />}>
@@ -81,7 +86,7 @@ function AppRoutes() {
         <Route path="/knowledge-base" element={<Navigate to="/files" replace />} />
         <Route path="/context" element={<Navigate to="/files" replace />} />
         <Route path="/todo-lists" element={<TodoLists />} />
-        <Route path="/inbox" element={<Inbox />} />
+        <Route path="/inbox" element={<InboxRoute />} />
         <Route path="/settings" element={<Settings />} />
       </Route>
       <Route path="*" element={<Navigate to="/chat" replace />} />

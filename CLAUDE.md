@@ -8,6 +8,8 @@ OpenPaw is a **single-binary Go application** with an embedded React frontend: a
 
 **Hermes rule:** Hermes (the user's remote agent server, e.g. Enki) is one teammate, not an engine: `internal/providers/hermes.go` talks to its `/v1/runs` API and sends the chat history each run. Address in settings (`hermes_url`), token from `OPENPAW_HERMES_TOKEN` or Keychain `openpaw-hermes` (written via stdin, never argv). Never the default or utility engine; never falls back to another engine. Settings finds Hermes on the tailnet (`/health` says `hermes-agent`) and Connect reads `API_SERVER_KEY` from `~/.hermes/.env` over the user's SSH (tailnet machines only), straight into the Keychain.
 
+**Reports rule:** Settings → Notifications "Send reports to Build" (`reports_to_build`) hides OpenPaw's Inbox and posts each new report to Build's `POST /api/reports` (`ForwardReportToBuild`); turning it on first checks Build answers and sends unread reports across. The scheduler stays in OpenPaw.
+
 **agy rule:** reach Antigravity only via `agy acp` agent turns. Never call it for one-shot utility work, never read its OAuth tokens, never spoof clientInfo. Utility calls go to `ProviderRouter.Utility()` (claude-code → codex).
 
 ### Stack

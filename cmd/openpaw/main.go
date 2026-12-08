@@ -185,7 +185,33 @@ func main() {
 
 	// Create agent manager (broadcast will be wired after server creation)
 	var wsHub *ws.Hub
+	buildClient := agents.NewBuildClient()
+	// Every new Inbox report, from a schedule or an agent, passes through
+	// here; with "Send reports to Build" on, it also goes to Build's inbox.
+	forwardReport := func(payload interface{}) {
+		var id string
+		switch p := payload.(type) {
+		case *models.Notification:
+			id = p.ID
+		case map[string]string:
+			id = p["id"]
+		}
+		if id == "" || !handlers.ReportsToBuild(db) {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			// ponytail: no retry queue; a failed send stays in OpenPaw's Inbox.
+			if err := handlers.ForwardReportToBuild(ctx, db, buildClient, id); err != nil {
+				logger.Warn("Couldn't send report to Build: %v", err)
+			}
+		}()
+	}
 	broadcastFn := func(msgType string, payload interface{}) {
+		if msgType == "notification_created" {
+			forwardReport(payload)
+		}
 		if wsHub == nil {
 			return
 		}
@@ -208,7 +234,7 @@ func main() {
 	agentMgr.Providers = providerRouter
 	agentMgr.DataDir = cfg.DataDir
 	agentMgr.FrontendFS = frontendFS
-	agentMgr.Build = agents.NewBuildClient()
+	agentMgr.Build = buildClient
 
 	// Wire notification function (creates notification + broadcasts)
 	notifyFn := func(in models.NotificationInput) {

@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useNavigate } from 'react-router';
 import { api } from '../lib/api';
 import {
-  APP_NAV_ITEMS,
   DEFAULT_HOTKEY_BINDINGS,
   type HotkeyModifier,
 } from '../lib/app-navigation';
 import { HotkeysContext, type HotkeySettings } from './hotkeys';
+import { useNavItems } from '../hooks/useReportsToBuild';
 
 const defaults: HotkeySettings = {
   enabled: true,
@@ -52,6 +52,7 @@ export function HotkeysProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const [settings, setSettings] = useState<HotkeySettings>(defaults);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const navItems = useNavItems();
 
   const refresh = useCallback(() => {
     api.get<Record<string, string>>('/settings')
@@ -90,7 +91,7 @@ export function HotkeysProvider({ children }: { children: ReactNode }) {
         runNewChat();
         return;
       }
-      const item = APP_NAV_ITEMS.find(nav => {
+      const item = navItems.find(nav => {
         const binding = (settings.bindings[nav.id] || '').toLowerCase();
         if (binding !== key) return false;
         return /^[a-z]$/.test(binding) ? event.shiftKey : !event.shiftKey;
@@ -104,7 +105,7 @@ export function HotkeysProvider({ children }: { children: ReactNode }) {
     // excluded above so terminal and file-editing shortcuts still reach them.
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [navigate, runNewChat, settings]);
+  }, [navigate, navItems, runNewChat, settings]);
 
   const update = useCallback(async (next: Partial<HotkeySettings>) => {
     const merged = { ...settings, ...next };

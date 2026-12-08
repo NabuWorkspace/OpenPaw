@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -518,4 +519,57 @@ func (h *SettingsHandler) ConnectHermes(w http.ResponseWriter, r *http.Request) 
 	}
 	h.db.LogAudit(middleware.GetUserID(r.Context()), "hermes_connected", "settings", "settings", "hermes_url", req.URL)
 	writeJSON(w, http.StatusOK, status)
+}
+
+// GetReports reports where Inbox reports go.
+func (h *SettingsHandler) GetReports(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{"to_build": ReportsToBuild(h.db)})
+}
+
+// UpdateReports switches reports between OpenPaw's Inbox and Build's. Turning
+// it on sends the unread reports across first, so hiding the Inbox doesn't
+// hide anything the user hasn't seen; if Build can't be reached, nothing
+// changes.
+func (h *SettingsHandler) UpdateReports(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ToBuild bool `json:"to_build"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	sent := 0
+	if req.ToBuild {
+		if h.agentMgr == nil || h.agentMgr.Build == nil {
+			writeError(w, http.StatusServiceUnavailable, "Build isn't connected")
+			return
+		}
+		if _, err := h.agentMgr.Build.Sessions(r.Context()); err != nil {
+			writeError(w, http.StatusBadGateway, "Couldn't reach Build. Is it running? Reports stay here for now.")
+			return
+		}
+		rows, err := h.db.Query("SELECT id FROM notifications WHERE read = 0 AND dismissed = 0 ORDER BY created_at DESC LIMIT 50")
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to read the Inbox")
+			return
+		}
+		var ids []string
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil {
+				ids = append(ids, id)
+			}
+		}
+		rows.Close()
+		for _, id := range ids {
+			if err := ForwardReportToBuild(r.Context(), h.db, h.agentMgr.Build, id); err != nil {
+				writeError(w, http.StatusBadGateway, "Couldn't reach Build. Is it running? Reports stay here for now.")
+				return
+			}
+			sent++
+		}
+	}
+	h.upsertSetting("reports_to_build", strconv.FormatBool(req.ToBuild))
+	h.db.LogAudit(middleware.GetUserID(r.Context()), "reports_destination_updated", "settings", "settings", "reports_to_build", strconv.FormatBool(req.ToBuild))
+	writeJSON(w, http.StatusOK, map[string]interface{}{"to_build": req.ToBuild, "sent": sent})
 }

@@ -12,7 +12,8 @@ import {
   Search,
   Settings2,
 } from 'lucide-react';
-import { APP_NAV_ITEMS, hotkeyLabel, navigationHotkeyLabel } from '../lib/app-navigation';
+import { hotkeyLabel, navigationHotkeyLabel } from '../lib/app-navigation';
+import { useNavItems } from '../hooks/useReportsToBuild';
 import { workspaces } from '../lib/api-helpers';
 import type { Workspace, WorkspaceSearchResult } from '../lib/types';
 import { getPathInsertionTarget, type PathInsertionTarget } from '../lib/path-insertion';
@@ -135,8 +136,9 @@ export function CommandPalette() {
     };
   }, [fileMode, fileQuery, paletteOpen, workspace]);
 
+  const navItems = useNavItems();
   const navigationItems = useMemo<PaletteItem[]>(() => {
-    const main: PaletteItem[] = APP_NAV_ITEMS.map(item => ({
+    const main: PaletteItem[] = navItems.map(item => ({
       kind: 'nav',
       id: item.id,
       label: item.label,
@@ -159,7 +161,7 @@ export function CommandPalette() {
       keywords: 'new chat conversation',
     });
     return [...main, ...settingsLinks];
-  }, [bindings, modifier]);
+  }, [bindings, modifier, navItems]);
 
   const items = useMemo<PaletteItem[]>(() => {
     if (fileMode) {
