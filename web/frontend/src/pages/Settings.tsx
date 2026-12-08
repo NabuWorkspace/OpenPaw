@@ -47,6 +47,7 @@ import {
   setNotificationVolume,
 } from "../lib/pushNotifications";
 import { EngineModels } from "../components/settings/EngineModels";
+import { HermesCard } from "../components/settings/HermesCard";
 import { ENGINES, engineLabel, engineReady, fetchEngineInfo, type EngineInfo } from "../lib/provider";
 import { useHotkeys, type HotkeysValue } from "../contexts/hotkeys";
 import { APP_NAV_ITEMS, hotkeyLabel, navigationHotkeyLabel, type HotkeyModifier } from "../lib/app-navigation";
@@ -710,6 +711,8 @@ function EnginesTab() {
       <DefaultEngineCard />
 
       <EngineModels />
+
+      <HermesCard />
 
       <Card>
         <h3 className="text-sm font-semibold text-text-1 mb-1">

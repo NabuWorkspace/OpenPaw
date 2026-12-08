@@ -134,7 +134,7 @@ func (m *Manager) providerFor(ctx context.Context) llm.Provider {
 	if name == "" || m.Providers == nil {
 		return m.Provider()
 	}
-	if p := m.Providers.Get(name); p != nil && p.IsConfigured() {
+	if p := m.Providers.Get(name); p != nil && (p.IsConfigured() || name == llm.ProviderHermes) {
 		return p
 	}
 	logger.Warn("engine %q is not available — running on the active engine instead", name)

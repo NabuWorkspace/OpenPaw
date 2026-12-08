@@ -323,6 +323,8 @@ func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpR
 			r.Get("/settings/available-models", settingsHandler.AvailableModels)
 			r.Get("/settings/llm-provider", settingsHandler.GetLLMProvider)
 			r.Put("/settings/llm-provider", settingsHandler.UpdateLLMProvider)
+			r.Get("/settings/hermes", settingsHandler.GetHermes)
+			r.Put("/settings/hermes", settingsHandler.UpdateHermes)
 		})
 	})
 }

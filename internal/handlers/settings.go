@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/openpaw/openpaw/internal/agents"
@@ -292,6 +295,10 @@ func (h *SettingsHandler) UpdateLLMProvider(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "unknown provider: "+req.Provider)
 		return
 	}
+	if req.Provider == llm.ProviderHermes {
+		writeError(w, http.StatusBadRequest, "Hermes is a teammate, not a default engine")
+		return
+	}
 	if !p.IsConfigured() {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("%s CLI is not available — install it and log in first", req.Provider))
 		return
@@ -371,4 +378,93 @@ func (h *SettingsHandler) upsertSetting(key, value string) {
 
 func generateID() string {
 	return uuid.New().String()
+}
+
+// hermesControl is the part of the Hermes engine the settings page drives.
+type hermesControl interface {
+	StatusInfo() map[string]interface{}
+	SaveToken(token string) error
+	Refresh()
+}
+
+func (h *SettingsHandler) hermes() hermesControl {
+	if h.providers == nil {
+		return nil
+	}
+	hc, _ := h.providers.Get(llm.ProviderHermes).(hermesControl)
+	return hc
+}
+
+// GetHermes reports whether the Hermes connection works. The token itself is
+// never returned.
+func (h *SettingsHandler) GetHermes(w http.ResponseWriter, r *http.Request) {
+	hc := h.hermes()
+	if hc == nil {
+		writeError(w, http.StatusNotFound, "Hermes is not available")
+		return
+	}
+	hc.Refresh()
+	writeJSON(w, http.StatusOK, hc.StatusInfo())
+}
+
+// UpdateHermes saves the Hermes address and, when given, its token (into the
+// Keychain), then adds the Hermes teammate once the connection works.
+func (h *SettingsHandler) UpdateHermes(w http.ResponseWriter, r *http.Request) {
+	hc := h.hermes()
+	if hc == nil {
+		writeError(w, http.StatusNotFound, "Hermes is not available")
+		return
+	}
+	var req struct {
+		URL   string `json:"url"`
+		Token string `json:"token"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	u := strings.TrimRight(strings.TrimSpace(req.URL), "/")
+	if u != "" {
+		parsed, err := url.Parse(u)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			writeError(w, http.StatusBadRequest, "Use a full address like http://enki:8377")
+			return
+		}
+	}
+	h.upsertSetting("hermes_url", u)
+	if tok := strings.TrimSpace(req.Token); tok != "" {
+		if err := hc.SaveToken(tok); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	hc.Refresh()
+	status := hc.StatusInfo()
+	if ok, _ := status["available"].(bool); ok {
+		h.ensureHermesTeammate()
+	}
+	h.db.LogAudit(middleware.GetUserID(r.Context()), "hermes_updated", "settings", "settings", "hermes_url", u)
+	writeJSON(w, http.StatusOK, status)
+}
+
+// ensureHermesTeammate adds the Hermes agent the first time Hermes connects.
+// Hermes brings its own personality, memory and tools, so the role carries
+// none of OpenPaw's identity files.
+func (h *SettingsHandler) ensureHermesTeammate() {
+	var n int
+	h.db.QueryRow("SELECT COUNT(*) FROM agent_roles WHERE provider = ?", llm.ProviderHermes).Scan(&n)
+	if n > 0 {
+		return
+	}
+	var maxSort int
+	h.db.QueryRow("SELECT COALESCE(MAX(sort_order), 0) FROM agent_roles").Scan(&maxSort)
+	now := time.Now().UTC()
+	if _, err := h.db.Exec(
+		`INSERT OR IGNORE INTO agent_roles (id, slug, name, description, system_prompt, model, provider, avatar_path, enabled, sort_order, is_preset, identity_initialized, created_at, updated_at)
+		 VALUES (?, 'hermes', 'Hermes', ?, '', '', ?, '/avatars/avatar-3.webp', 1, ?, 0, 0, ?, ?)`,
+		uuid.New().String(), "Your always-on agent on another machine. Runs its own scheduled jobs, skills and memory.",
+		llm.ProviderHermes, maxSort+1, now, now,
+	); err != nil {
+		logger.Error("Failed to add Hermes teammate: %v", err)
+	}
 }

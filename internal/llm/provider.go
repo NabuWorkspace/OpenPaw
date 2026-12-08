@@ -11,6 +11,9 @@ const (
 	ProviderClaudeCode  = "claude-code"
 	ProviderCodex       = "codex"
 	ProviderAntigravity = "agy"
+	// ProviderHermes is a remote Hermes agent server. It runs one agent (the
+	// Hermes teammate); it is never the app default or a utility engine.
+	ProviderHermes = "hermes"
 )
 
 // Provider abstracts a local, subscription-authenticated agent CLI
@@ -109,7 +112,7 @@ func (r *ProviderRouter) Active() Provider {
 // (titles, summaries, compaction). Antigravity is never used for these: its
 // terms forbid using the harness as a raw text-completion backend.
 func (r *ProviderRouter) Utility() Provider {
-	if p := r.Active(); p != nil && p.Name() != ProviderAntigravity && p.IsConfigured() {
+	if p := r.Active(); p != nil && (p.Name() == ProviderClaudeCode || p.Name() == ProviderCodex) && p.IsConfigured() {
 		return p
 	}
 	for _, name := range []string{ProviderClaudeCode, ProviderCodex} {

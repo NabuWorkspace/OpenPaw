@@ -12,7 +12,7 @@ import { AvailabilitySelect } from '../components/AvailabilitySelect';
 import { AgentConnections } from '../components/AgentConnections';
 import { ModelInput } from '../components/ModelInput';
 import { api, agentFiles, type AgentRole } from '../lib/api';
-import { ENGINES, engineLabel, engineReady, fetchEngineInfo, useEngineModels, type EngineInfo } from '../lib/provider';
+import { agentEngines, engineLabel, engineReady, fetchEngineInfo, useEngineModels, type EngineInfo } from '../lib/provider';
 
 import { PRESET_AVATARS } from '../lib/avatars';
 
@@ -277,14 +277,18 @@ export function AgentEdit() {
   const currentFileContent = fileTabForActive ? (files[fileTabForActive.filename] || '') : '';
   const currentLineCount = currentFileContent.split('\n').length;
 
-  const requiresInit = !isInitialized && activeTab !== 'about';
+  // Hermes brings its own personality, memory and tools; only About applies.
+  const isHermes = role.provider === 'hermes';
+  const requiresInit = !isHermes && !isInitialized && activeTab !== 'about';
 
-  const tabs: { key: TopTab; label: string; badge?: number }[] = [
-    { key: 'about', label: 'About' },
-    { key: 'soul', label: 'Soul' },
-    { key: 'runbook', label: 'Runbook' },
-    { key: 'boot', label: 'Boot' },
-  ];
+  const tabs: { key: TopTab; label: string; badge?: number }[] = isHermes
+    ? [{ key: 'about', label: 'About' }]
+    : [
+        { key: 'about', label: 'About' },
+        { key: 'soul', label: 'Soul' },
+        { key: 'runbook', label: 'Runbook' },
+        { key: 'boot', label: 'Boot' },
+      ];
 
   return (
     <div className="flex flex-col h-full">
@@ -385,6 +389,11 @@ export function AgentEdit() {
                 <div className="space-y-4">
                   <Input label="Name" name="name" value={name} onChange={e => setName(e.target.value)} />
                   <Textarea label="Description" name="description" value={description} onChange={e => setDescription(e.target.value)} placeholder="What does this agent do?" rows={3} className="resize-none" />
+                  {isHermes ? (
+                    <p className="text-sm text-text-2">
+                      Runs on your Hermes server. Its personality, memory and tools are set up in Hermes.
+                    </p>
+                  ) : (
                   <div className="grid gap-4 sm:grid-cols-2 items-start">
                     <div className="min-w-0">
                       <label htmlFor="agent-provider" className="block text-sm font-medium text-text-1 mb-1.5">Engine</label>
@@ -397,7 +406,7 @@ export function AgentEdit() {
                         <option value="">
                           App default{providerInfo ? ` (${engineLabel(providerInfo.active)})` : ''}
                         </option>
-                        {ENGINES.map((id) => {
+                        {agentEngines(providerInfo, provider).map((id) => {
                           const ok = engineReady(providerInfo?.providers?.[id]);
                           return (
                             <option key={id} value={id} disabled={!ok}>
@@ -413,6 +422,7 @@ export function AgentEdit() {
                       <p className="mt-1.5 text-xs text-text-2">Blank uses the engine's default.</p>
                     </div>
                   </div>
+                  )}
                   <div>
                     <p className="block text-sm font-medium text-text-1 mb-1.5">Folder</p>
                     <FolderAssign value={folder} folders={allFolders} onChange={handleFolderChange} />
@@ -421,7 +431,7 @@ export function AgentEdit() {
                 </div>
               </Card>
 
-              {slug && <AgentConnections slug={slug} />}
+              {slug && !isHermes && <AgentConnections slug={slug} />}
             </div>
 
             <div className="space-y-5 min-w-0">
@@ -461,7 +471,7 @@ export function AgentEdit() {
                 </div>
               </Card>
 
-              {slug && (
+              {slug && !isHermes && (
                 <Button
                   type="button"
                   variant="secondary"

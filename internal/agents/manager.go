@@ -115,7 +115,11 @@ func (m *Manager) UtilityProvider() llm.Provider {
 // provider here never mutates ProviderRouter.Active().
 func (m *Manager) ProviderFor(name string) llm.Provider {
 	if name != "" && m.Providers != nil {
-		if provider := m.Providers.Get(name); provider != nil && provider.IsConfigured() {
+		provider := m.Providers.Get(name)
+		// The Hermes teammate is a different agent, not an engine choice:
+		// answering as Claude in its place would be wrong, so its own error
+		// ("Hermes isn't reachable") surfaces instead.
+		if provider != nil && (provider.IsConfigured() || name == llm.ProviderHermes) {
 			return provider
 		}
 		logger.Warn("agent engine %q is not available — running on the active engine instead", name)
@@ -139,9 +143,12 @@ func CheckProvider(router *llm.ProviderRouter) {
 		return
 	}
 	for _, name := range router.Names() {
-		if router.Get(name).IsConfigured() {
+		switch {
+		case router.Get(name).IsConfigured():
 			logger.Success("Engine %s ready", name)
-		} else {
+		case name == llm.ProviderHermes:
+			logger.Info("Hermes not connected")
+		default:
 			logger.Info("Engine %s not installed", name)
 		}
 	}

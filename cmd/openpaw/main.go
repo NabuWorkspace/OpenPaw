@@ -166,6 +166,14 @@ func main() {
 		providerRouter.Register(p)
 	}
 
+	// Hermes: the user's remote agent server, reached over HTTP. It backs one
+	// teammate; its address is a setting and its token lives in the Keychain.
+	providerRouter.Register(providers.NewHermesProvider(func() string {
+		var u string
+		db.QueryRow("SELECT value FROM settings WHERE key = 'hermes_url'").Scan(&u)
+		return u
+	}))
+
 	var savedProvider string
 	db.QueryRow("SELECT value FROM settings WHERE key = 'llm_provider'").Scan(&savedProvider)
 	if savedProvider != "" {

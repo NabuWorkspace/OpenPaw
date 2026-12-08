@@ -21,7 +21,7 @@ import { api, type AgentRole } from "../lib/api";
 import { workspaces } from "../lib/api-helpers";
 import { PRESET_AVATARS } from "../lib/avatars";
 import { ModelInput } from "../components/ModelInput";
-import { ENGINES, engineLabel, engineReady, fetchEngineInfo, useEngineModels, type EngineInfo } from "../lib/provider";
+import { agentEngines, engineLabel, engineReady, fetchEngineInfo, useEngineModels, type EngineInfo } from "../lib/provider";
 
 
 function formatProviderName(provider: string): string {
@@ -219,7 +219,7 @@ function CreateAgentModal({
             <option value="">
               App default{providerInfo ? ` (${engineLabel(providerInfo.active)})` : ""}
             </option>
-            {ENGINES.map((id) => {
+            {agentEngines(providerInfo, provider).map((id) => {
               const ok = engineReady(providerInfo?.providers?.[id]);
               return (
                 <option key={id} value={id} disabled={!ok}>
@@ -346,7 +346,7 @@ export function Agents() {
               </div>
               <p className="flex items-center gap-1 mt-0.5 text-xs text-text-2 truncate">
                 <Cpu className="w-3 h-3 flex-shrink-0" aria-hidden="true" />
-                {formatProviderName(role.provider || "")} · {formatModelName(role.model)}
+                {role.provider === "hermes" ? "Hermes" : `${formatProviderName(role.provider || "")} · ${formatModelName(role.model)}`}
               </p>
             </div>
           </div>
@@ -380,7 +380,7 @@ export function Agents() {
               <p className="text-xs text-text-3 truncate">{role.description}</p>
             </div>
             <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-2 text-text-3 text-[10px] font-medium flex-shrink-0">
-              <Cpu className="w-2.5 h-2.5" />{formatProviderName(role.provider || "")} · {formatModelName(role.model)}
+              <Cpu className="w-2.5 h-2.5" />{role.provider === "hermes" ? "Hermes" : `${formatProviderName(role.provider || "")} · ${formatModelName(role.model)}`}
             </span>
             <div className="flex items-center gap-1.5 md:gap-2 flex-shrink-0">
               {!role.is_preset && (

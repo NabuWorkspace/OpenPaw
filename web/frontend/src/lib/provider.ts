@@ -8,7 +8,15 @@ const LABELS: Record<string, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
   agy: 'Antigravity',
+  hermes: 'Hermes',
 };
+
+/** Engines an agent can pin: the CLIs, plus Hermes once it is connected. */
+export function agentEngines(info: EngineInfo | null, current = ''): string[] {
+  const list: string[] = [...ENGINES];
+  if (current === 'hermes' || engineReady(info?.providers?.hermes)) list.push('hermes');
+  return list;
+}
 
 export function engineLabel(name: string): string {
   return LABELS[name] ?? name;
