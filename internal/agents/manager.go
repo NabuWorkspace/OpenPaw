@@ -61,6 +61,8 @@ type Manager struct {
 	streamStates    sync.Map // map[threadID]*StreamState
 	activeSubAgents int32    // atomic counter for concurrent sub-agents
 	liveSubAgents   sync.Map // map[subAgentID]LiveSubAgent
+	taskSyncGuard   sync.Map // map[threadID]bool: a room task sync is running
+	taskSyncAgain   sync.Map // map[threadID]bool: new messages arrived mid-sync
 	bgMu            sync.Mutex
 	bgRuns          map[string]map[string]context.CancelFunc // threadID → background delegation → cancel
 }

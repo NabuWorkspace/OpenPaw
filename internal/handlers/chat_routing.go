@@ -440,6 +440,7 @@ func (h *ChatHandler) handleRoleChatWithDepth(ctx context.Context, threadID, con
 	responseMessageID := h.saveAssistantMessage(threadID, agentRoleSlug, response, costUSD, inTok, outTok, widgetJSON, "", toolCallsJSON)
 	if isRoom {
 		go h.foldRoomDigest(threadID)
+		go h.agentManager.SyncRoomTasks(threadID)
 	}
 
 	h.agentManager.ClearStreamState(threadID)

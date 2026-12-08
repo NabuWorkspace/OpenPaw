@@ -461,5 +461,9 @@ func (m *Manager) postTeammateMessage(threadID, agentSlug string, r *subAgentRes
 	m.broadcast("agent_status", map[string]interface{}{
 		"thread_id": threadID, "status": "message_saved", "agent_role_slug": agentSlug,
 	})
+	var isRoom bool
+	if m.db.QueryRow("SELECT is_room FROM chat_threads WHERE id = ?", threadID).Scan(&isRoom) == nil && isRoom {
+		go m.SyncRoomTasks(threadID)
+	}
 	return id
 }

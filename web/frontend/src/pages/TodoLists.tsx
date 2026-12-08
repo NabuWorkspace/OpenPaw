@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useDragReorder } from '../hooks/useDragReorder';
+import { useWebSocket } from '../lib/useWebSocket';
+import type { WSMessage } from '../lib/api';
 import { ListTodo, Plus, Trash2, Check, X, Eye, EyeOff, ArrowLeft, Pencil, GripVertical, ChevronDown, ChevronRight, ImageIcon, FolderOpen, Film, FileText, Play, Pause } from 'lucide-react';
 import { todoApi } from '../lib/api-helpers';
 import type { TodoList, TodoItem, TodoAttachment } from '../lib/types';
@@ -238,8 +240,8 @@ export function TodoLists() {
 
   useEffect(() => { fetchLists(); }, [fetchLists]);
 
-  const fetchItems = useCallback(async (listId: string) => {
-    setItemsLoading(true);
+  const fetchItems = useCallback(async (listId: string, quiet = false) => {
+    if (!quiet) setItemsLoading(true);
     try {
       const data = await todoApi.get(listId);
       setItems(data.items ?? []);
@@ -258,6 +260,14 @@ export function TodoLists() {
       setItems([]);
     }
   }, [selectedListId, fetchItems]);
+
+  // Agents add and tick off tasks from the team room while this page is open.
+  const onSocket = useCallback((msg: WSMessage) => {
+    if (msg.type !== 'todo_updated') return;
+    fetchLists();
+    if (selectedListId) fetchItems(selectedListId, true);
+  }, [fetchLists, fetchItems, selectedListId]);
+  useWebSocket({ onMessage: onSocket });
 
   // --- List CRUD ---
   const handleCreateList = async (data: { name: string; description: string; color: string }) => {
