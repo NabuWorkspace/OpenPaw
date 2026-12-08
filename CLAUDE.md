@@ -6,7 +6,7 @@ OpenPaw is a **single-binary Go application** with an embedded React frontend: a
 
 **Brain rule:** OpenPaw keeps no memory or knowledge store of its own. Agents reach the user's MCP servers (Brain, shipd, farmwork...) through per-agent Connections read from `~/.claude.json` at run time (`internal/providers/usermcp.go`, `internal/agents/connections.go`); only Chief in a live chat may write to the Brain. Each agent's own expertise lives in its folder (`SOUL.md`, `RUNBOOK.md`); shared work goes in the workspace Team folder.
 
-**Hermes rule:** Hermes (the user's remote agent server, e.g. Enki) is one teammate, not an engine: `internal/providers/hermes.go` talks to its `/v1/runs` API and sends the chat history each run. Address in settings (`hermes_url`), token from `OPENPAW_HERMES_TOKEN` or Keychain `openpaw-hermes` (written via stdin, never argv). Never the default or utility engine; never falls back to another engine.
+**Hermes rule:** Hermes (the user's remote agent server, e.g. Enki) is one teammate, not an engine: `internal/providers/hermes.go` talks to its `/v1/runs` API and sends the chat history each run. Address in settings (`hermes_url`), token from `OPENPAW_HERMES_TOKEN` or Keychain `openpaw-hermes` (written via stdin, never argv). Never the default or utility engine; never falls back to another engine. Settings finds Hermes on the tailnet (`/health` says `hermes-agent`) and Connect reads `API_SERVER_KEY` from `~/.hermes/.env` over the user's SSH (tailnet machines only), straight into the Keychain.
 
 **agy rule:** reach Antigravity only via `agy acp` agent turns. Never call it for one-shot utility work, never read its OAuth tokens, never spoof clientInfo. Utility calls go to `ProviderRouter.Utility()` (claude-code → codex).
 

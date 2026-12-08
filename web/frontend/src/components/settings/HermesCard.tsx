@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Radar } from 'lucide-react';
 import { Link } from 'react-router';
 import { Card } from '../Card';
 import { Button } from '../Button';
@@ -11,6 +12,12 @@ interface HermesStatus {
   url: string;
   has_token: boolean;
   reachable: boolean;
+}
+
+interface FoundHermes {
+  name: string;
+  url: string;
+  version: string;
 }
 
 function statusLine(s: HermesStatus | null): { text: string; ok: boolean } {
@@ -27,12 +34,41 @@ export function HermesCard() {
   const [url, setUrl] = useState('');
   const [token, setToken] = useState('');
   const [saving, setSaving] = useState(false);
+  const [found, setFound] = useState<FoundHermes[] | null>(null);
+  const [searchError, setSearchError] = useState('');
+  const [connecting, setConnecting] = useState('');
+
+  const search = useCallback(() => {
+    setFound(null);
+    setSearchError('');
+    api.get<FoundHermes[]>('/settings/hermes/discover')
+      .then((list) => setFound(Array.isArray(list) ? list : []))
+      .catch((err) => { setFound([]); setSearchError(err instanceof Error ? err.message : ''); });
+  }, []);
 
   useEffect(() => {
     api.get<HermesStatus>('/settings/hermes')
-      .then((s) => { setStatus(s); setUrl(s.url || ''); })
+      .then((s) => {
+        setStatus(s);
+        setUrl(s.url || '');
+        if (!s.available) search();
+      })
       .catch(() => {});
-  }, []);
+  }, [search]);
+
+  const connect = async (host: FoundHermes) => {
+    setConnecting(host.url);
+    try {
+      const s = await api.post<HermesStatus>('/settings/hermes/connect', { url: host.url });
+      setStatus(s);
+      setUrl(s.url || host.url);
+      toast(s.available ? 'success' : 'error', s.available ? `Connected to Hermes on ${host.name}` : statusLine(s).text);
+    } catch (err) {
+      toast('error', err instanceof Error ? err.message : "Couldn't connect");
+    } finally {
+      setConnecting('');
+    }
+  };
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
@@ -65,6 +101,43 @@ export function HermesCard() {
       <p className="text-xs text-text-3 mb-4">
         Chat with your Hermes agent as a teammate. Chief can hand it work too.
       </p>
+      {!status?.available && (
+        <div className="mb-4 space-y-2">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs font-medium text-text-1">On your Tailscale network</p>
+            <button
+              type="button"
+              onClick={search}
+              disabled={found === null}
+              className="text-xs font-medium text-accent-text hover:underline disabled:opacity-50 disabled:no-underline"
+            >
+              {found === null ? 'Looking…' : 'Look again'}
+            </button>
+          </div>
+          {found?.map((h) => (
+            <div key={h.url} className="flex items-center gap-3 rounded-lg border border-border-1 bg-surface-2 px-3 py-2.5">
+              <Radar className="h-4 w-4 flex-shrink-0 text-accent-primary" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium text-text-0">{h.name}</p>
+                <p className="truncate text-xs text-text-3">{h.url}{h.version ? ` · Hermes ${h.version}` : ''}</p>
+              </div>
+              <Button size="sm" loading={connecting === h.url} disabled={connecting !== ''} onClick={() => connect(h)}>
+                Connect
+              </Button>
+            </div>
+          ))}
+          {found && found.length === 0 && (
+            <p className="text-xs text-text-3">{searchError || 'No Hermes found. Enter its address below.'}</p>
+          )}
+          {found && found.length > 0 && (
+            <p className="text-[11px] text-text-3">Connect signs in over SSH to read its API key, then keeps the key in your Mac's Keychain.</p>
+          )}
+        </div>
+      )}
+      <details className="group" open={Boolean(status?.url)}>
+        <summary className="cursor-pointer text-xs font-medium text-text-2 hover:text-text-1 mb-3 select-none">
+          {status?.url ? 'Connection details' : 'Enter it yourself'}
+        </summary>
       <form noValidate onSubmit={save} className="space-y-3">
         <Input
           label="Address"
@@ -102,6 +175,7 @@ export function HermesCard() {
           </Button>
         </div>
       </form>
+      </details>
     </Card>
   );
 }

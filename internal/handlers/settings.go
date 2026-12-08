@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	llm "github.com/openpaw/openpaw/internal/llm"
 	"github.com/openpaw/openpaw/internal/logger"
 	"github.com/openpaw/openpaw/internal/middleware"
+	"github.com/openpaw/openpaw/internal/providers"
 )
 
 type SettingsHandler struct {
@@ -467,4 +469,53 @@ func (h *SettingsHandler) ensureHermesTeammate() {
 	); err != nil {
 		logger.Error("Failed to add Hermes teammate: %v", err)
 	}
+}
+
+// DiscoverHermes lists Hermes servers found on the user's tailnet.
+func (h *SettingsHandler) DiscoverHermes(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	hosts, err := providers.DiscoverHermes(ctx)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, hosts)
+}
+
+// ConnectHermes sets up a Hermes found on the tailnet in one step: it reads
+// the API key over the user's SSH, keeps it in the Keychain, and saves the
+// address. The key never reaches the browser.
+func (h *SettingsHandler) ConnectHermes(w http.ResponseWriter, r *http.Request) {
+	hc := h.hermes()
+	if hc == nil {
+		writeError(w, http.StatusNotFound, "Hermes is not available")
+		return
+	}
+	var req struct {
+		URL string `json:"url"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.URL == "" {
+		writeError(w, http.StatusBadRequest, "url is required")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	key, err := providers.FetchHermesKey(ctx, req.URL)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if err := hc.SaveToken(key); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.upsertSetting("hermes_url", strings.TrimRight(req.URL, "/"))
+	hc.Refresh()
+	status := hc.StatusInfo()
+	if ok, _ := status["available"].(bool); ok {
+		h.ensureHermesTeammate()
+	}
+	h.db.LogAudit(middleware.GetUserID(r.Context()), "hermes_connected", "settings", "settings", "hermes_url", req.URL)
+	writeJSON(w, http.StatusOK, status)
 }
