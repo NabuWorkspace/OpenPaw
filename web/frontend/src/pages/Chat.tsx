@@ -57,6 +57,9 @@ function RemoveChip({ label, onClick }: { label: string; onClick: () => void }) 
   );
 }
 
+/** Drop finished teammates; keep the ones still working in the background. */
+const keepRunning = (tasks: SubAgentTask[]) => tasks.filter(t => t.status === 'started');
+
 export function Chat() {
   const { threadId: urlThreadId } = useParams<{ threadId?: string }>();
   const chatNavigate = useNavigate();
@@ -316,7 +319,10 @@ export function Chat() {
 
   // Messages typed while a turn was running, in the order they were typed.
   const [queue, setQueue] = useState<QueuedMessage[]>([]);
-  const isStreaming = streamActive || streamingText.length > 0 || streamingTools.length > 0 || subAgentTasks.length > 0;
+  // The lead's own turn. Teammates working in the background don't count, so
+  // the chat stays open while they work.
+  const isStreaming = streamActive || streamingText.length > 0 || streamingTools.length > 0;
+  const liveTeammates = subAgentTasks.filter(t => t.status === 'started' || (!!t.message_id && !messages.some(m => m.id === t.message_id)));
   // One flag for "a turn is in flight". `sending` only covers the POST — the AI
   // keeps working after that until the 'done' event, which is why this is the
   // same condition that swaps the send button for Stop.
@@ -417,9 +423,9 @@ export function Chat() {
           if (threadId) loadMessages(threadId);
           break;
         case 'done':
-          // Error/stop paths send only 'done'; clear teammates too or their
-          // bubbles (and isStreaming) would linger.
-          setSubAgentTasks([]);
+          // The lead is done; teammates it left working in the background
+          // keep their rows (a stopped one reports 'failed' and drops out).
+          setSubAgentTasks(keepRunning);
           setThinking(false);
           setStreamActive(false);
           setPendingApproval(null);
@@ -531,7 +537,7 @@ export function Chat() {
       resetStreaming();
       setStreamActive(false);
       setPendingApproval(null);
-      setSubAgentTasks([]);
+      setSubAgentTasks(keepRunning);
       setThinking(false);
       setWorkStatus(null);
       setRoutingIndicator(null);
@@ -588,7 +594,10 @@ export function Chat() {
     loadMessages(activeThread);
 
     // Recover streaming state if agent is mid-stream
-    api.get<{ active: boolean; stream_state?: { text: string; tools: { name: string; id: string; done: boolean; detail?: string }[]; agent_slug: string; active: boolean; approval?: PendingApproval } }>(`/chat/threads/${activeThread}/status`).then(status => {
+    api.get<{ active: boolean; subagents?: { subagent_id: string; agent_slug: string; agent_name: string }[]; stream_state?: { text: string; tools: { name: string; id: string; done: boolean; detail?: string }[]; agent_slug: string; active: boolean; approval?: PendingApproval } }>(`/chat/threads/${activeThread}/status`).then(status => {
+      if (status.subagents?.length) {
+        setSubAgentTasks(status.subagents.map(t => ({ ...t, task_summary: '', status: 'started' as const })));
+      }
       if (status.stream_state && status.stream_state.active) {
         const ss = status.stream_state;
         if (ss.approval) setPendingApproval(ss.approval);
@@ -716,7 +725,7 @@ export function Chat() {
     resetStreaming();
     setStreamActive(false);
     setPendingApproval(null);
-    setSubAgentTasks([]);
+    setSubAgentTasks(keepRunning);
     setThinking(false);
     setWorkStatus(null);
     setRoutingIndicator(null);
@@ -830,7 +839,7 @@ export function Chat() {
     resetStreaming();
     setStreamActive(false);
     setPendingApproval(null);
-    setSubAgentTasks([]);
+    setSubAgentTasks(keepRunning);
     setRoutingIndicator(null);
     hadToolSinceLastTextRef.current = false;
 
@@ -1057,28 +1066,51 @@ export function Chat() {
                       onOpenThread={setThreadRoot}
                     />
                   ))}
-                {/* Teammates brought in by the lead agent talk live in their own
-                    bubbles; each one hands off to its saved message once it loads. */}
-                {subAgentTasks
-                  .filter(t => t.status === 'started' || (!!t.message_id && !messages.some(m => m.id === t.message_id)))
-                  .map(t => (
-                    <StreamingMessage
-                      key={t.subagent_id}
-                      text={t.streaming_text || t.result_preview || ''}
-                      tools={[]}
-                      cost={null}
-                      role={roles.find(r => r.slug === t.agent_slug) || null}
-                      roles={roles}
-                    />
-                  ))}
-                {isStreaming && (
-                  <StreamingMessage
-                    text={streamingText}
-                    tools={streamingTools}
-                    cost={costInfo}
-                    role={thinkingRole || null}
-                    roles={roles}
-                  />
+                {/* The lead (usually Chief) sits on top; teammates it brought in
+                    branch off below it like a git graph, each in its own live
+                    bubble until its saved message loads. */}
+                {(isStreaming || liveTeammates.length > 0) && (
+                  <div>
+                    {isStreaming && (
+                    <div className="relative">
+                      {liveTeammates.length > 0 && (
+                        <span aria-hidden="true" className="absolute left-[19px] top-10 bottom-0 w-0.5 bg-accent-primary/35" />
+                      )}
+                      <StreamingMessage
+                        text={streamingText}
+                        tools={streamingTools}
+                        cost={costInfo}
+                        role={thinkingRole || null}
+                        roles={roles}
+                      />
+                    </div>
+                    )}
+                    {liveTeammates.map((t, i) => (
+                      <div key={t.subagent_id} className="relative pl-12 pt-4">
+                        {i < liveTeammates.length - 1 && (
+                          <span aria-hidden="true" className="absolute left-[19px] top-0 bottom-0 w-0.5 bg-accent-primary/35" />
+                        )}
+                        <span aria-hidden="true" className="absolute left-[19px] top-0 h-[38px] w-[29px] rounded-bl-xl border-b-2 border-l-2 border-accent-primary/35" />
+                        <StreamingMessage
+                          text={t.streaming_text || t.result_preview || ''}
+                          tools={[]}
+                          cost={null}
+                          role={roles.find(r => r.slug === t.agent_slug) || null}
+                          roles={roles}
+                        />
+                      </div>
+                    ))}
+                    {!isStreaming && !thinking && liveTeammates.some(t => t.status === 'started') && (
+                      <button
+                        type="button"
+                        onClick={stopThread}
+                        className="ml-12 mt-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-text-2 hover:bg-surface-2 hover:text-text-0 transition-colors cursor-pointer"
+                      >
+                        <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                        Stop teammates
+                      </button>
+                    )}
+                  </div>
                 )}
                 {pendingApproval && (
                   <ApprovalCard

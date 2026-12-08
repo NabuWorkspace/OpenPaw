@@ -34,6 +34,9 @@ type delegateTaskInput struct {
 		AgentSlug string `json:"agent_slug"`
 		Task      string `json:"task"`
 	} `json:"tasks"`
+	// Wait blocks the lead's turn until every teammate answers. Off by default
+	// so the lead replies right away and the work runs in the background.
+	Wait bool `json:"wait"`
 }
 
 // delegateTaskResult is the result from a single sub-agent.
@@ -80,9 +83,11 @@ func buildDelegationPromptSection(agents []delegateAgentInfo) string {
 	sb.WriteString("## YOUR TEAM (bring them into this chat)\n\n")
 	sb.WriteString("Use `delegate_task` to bring teammates into this conversation. Each one sees the recent chat, ")
 	sb.WriteString("answers in their own voice as a message the user can read, and works in parallel with the others.\n\n")
+	sb.WriteString("- Keep the chat moving. For anything that takes more than a minute (writing, drafting, research, plans), hand it off FIRST, before searching or reading anything yourself, then reply in one or two lines: who is on it and what they'll bring back.\n")
+	sb.WriteString("- By default teammates work in the background and post when done; the user watches them work live. Use `wait: true` only for a quick opinion you need before you can answer.\n")
 	sb.WriteString("- Bring someone in when their job fits better than yours, or when two views beat one (research + critique).\n")
 	sb.WriteString("- Give each a crisp ask: what you need back and in what shape. Max 5 per call.\n")
-	sb.WriteString("- Their replies are already in the chat. After they answer, do NOT repeat them: add only the synthesis, the decision, or the next step.\n")
+	sb.WriteString("- Their replies land in the chat under their own names. Never repeat them; with `wait: true`, add only the synthesis, the decision, or the next step.\n")
 	sb.WriteString("- Skip the team for quick answers you can give yourself.\n\n")
 	sb.WriteString("Teammates:\n")
 	for _, a := range agents {
@@ -142,6 +147,16 @@ func (m *Manager) makeDelegateTaskHandler(threadID, parentSlug string) llm.ToolH
 			"task_count":  len(params.Tasks),
 		})
 
+		// In the background the teammates outlive this turn, so they get their
+		// own context; Stop on the thread cancels it (StopBackground).
+		runCtx := ctx
+		bgID := ""
+		if !params.Wait {
+			var cancel context.CancelFunc
+			runCtx, cancel = context.WithCancel(context.WithoutCancel(ctx))
+			bgID = m.addBackground(threadID, cancel)
+		}
+
 		// Spawn all sub-agents in parallel
 		var wg sync.WaitGroup
 		results := make([]delegateTaskResult, len(params.Tasks))
@@ -149,13 +164,15 @@ func (m *Manager) makeDelegateTaskHandler(threadID, parentSlug string) llm.ToolH
 		for i, task := range params.Tasks {
 			wg.Add(1)
 			atomic.AddInt32(&m.activeSubAgents, 1)
+			subAgentID := uuid.New().String()
+			m.liveSubAgents.Store(subAgentID, LiveSubAgent{ThreadID: threadID, SubAgentID: subAgentID, AgentSlug: task.AgentSlug, AgentName: agentMap[task.AgentSlug].Name})
 
-			go func(idx int, agentSlug, taskDesc string) {
+			go func(idx int, agentSlug, taskDesc, subAgentID string) {
 				defer wg.Done()
 				defer atomic.AddInt32(&m.activeSubAgents, -1)
+				defer m.liveSubAgents.Delete(subAgentID)
 
 				agentInfo := agentMap[agentSlug]
-				subAgentID := uuid.New().String()
 				startedAt := time.Now().UTC()
 
 				// Record sub-agent task in DB
@@ -176,7 +193,7 @@ func (m *Manager) makeDelegateTaskHandler(threadID, parentSlug string) llm.ToolH
 					"task_summary": truncateStr(taskDesc, 100, true),
 				})
 
-				result, err := m.roleChatSubAgent(ctx, agentSlug, taskDesc, threadID, parentSlug, subAgentID)
+				result, err := m.roleChatSubAgent(runCtx, agentSlug, taskDesc, threadID, parentSlug, subAgentID)
 
 				completedAt := time.Now().UTC()
 				taskResult := delegateTaskResult{
@@ -222,24 +239,34 @@ func (m *Manager) makeDelegateTaskHandler(threadID, parentSlug string) llm.ToolH
 					"cost_usd":       taskResult.CostUSD,
 					"message_id":     taskResult.MessageID,
 				})
-			}(i, task.AgentSlug, task.Task)
+			}(i, task.AgentSlug, task.Task, subAgentID)
 		}
 
-		wg.Wait()
-
-		// Build combined result for parent agent
-		outputJSON, _ := json.Marshal(results)
-		output := string(outputJSON) + "\n\nThese replies are already posted in the chat under each teammate's name. Don't repeat them; add only your synthesis, decision, or next step."
-
-		m.broadcast("subagent_status", map[string]interface{}{
-			"thread_id":   threadID,
-			"parent_slug": parentSlug,
-			"status":      "delegation_completed",
-			"task_count":  len(params.Tasks),
-		})
-
-		logger.Info("Delegation from %s completed: %d tasks", parentSlug, len(params.Tasks))
-		return llm.ToolResult{Output: output}
+		finish := func() string {
+			wg.Wait()
+			m.broadcast("subagent_status", map[string]interface{}{
+				"thread_id":   threadID,
+				"parent_slug": parentSlug,
+				"status":      "delegation_completed",
+				"task_count":  len(params.Tasks),
+			})
+			logger.Info("Delegation from %s completed: %d tasks", parentSlug, len(params.Tasks))
+			outputJSON, _ := json.Marshal(results)
+			return string(outputJSON) + "\n\nThese replies are already posted in the chat under each teammate's name. Don't repeat them; add only your synthesis, decision, or next step."
+		}
+		if params.Wait {
+			return llm.ToolResult{Output: finish()}
+		}
+		go func() {
+			finish()
+			m.removeBackground(threadID, bgID)
+		}()
+		names := make([]string, 0, len(params.Tasks))
+		for _, t := range params.Tasks {
+			names = append(names, agentMap[t.AgentSlug].Name)
+		}
+		return llm.ToolResult{Output: fmt.Sprintf("Started in the background: %s. Each posts its reply in this chat under its own name when done, often a few minutes from now; the user sees them working live. "+
+			"Now reply in one or two lines: who is on it and what they'll bring back. Don't wait for them, don't do their work yourself, and don't promise a summary of their replies.", strings.Join(names, ", "))}
 	}
 }
 

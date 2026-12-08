@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"sync"
@@ -59,6 +60,9 @@ type Manager struct {
 	Scheduler       SchedulerControl
 	streamStates    sync.Map // map[threadID]*StreamState
 	activeSubAgents int32    // atomic counter for concurrent sub-agents
+	liveSubAgents   sync.Map // map[subAgentID]LiveSubAgent
+	bgMu            sync.Mutex
+	bgRuns          map[string]map[string]context.CancelFunc // threadID → background delegation → cancel
 }
 
 type runningAgent struct {

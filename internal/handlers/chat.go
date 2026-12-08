@@ -269,6 +269,7 @@ func (h *ChatHandler) DeleteThread(w http.ResponseWriter, r *http.Request) {
 				cancel()
 			}
 		}
+		h.agentManager.StopBackground(threadID)
 		h.agentManager.ClearStreamState(threadID)
 		archiveThreadCosts(h.db, threadID)
 		if _, err := h.db.Exec("DELETE FROM chat_message_reactions WHERE message_id IN (SELECT id FROM chat_messages WHERE thread_id = ?)", threadID); err != nil {
@@ -357,6 +358,9 @@ func (h *ChatHandler) ThreadStatus(w http.ResponseWriter, r *http.Request) {
 	if _, processing := h.threadCancels.Load(threadID); processing {
 		status["active"] = true
 	}
+
+	// Teammates still working (often in the background after the lead replied).
+	status["subagents"] = h.agentManager.LiveSubAgents(threadID)
 
 	// Include streaming state if the agent is actively streaming
 	if ss := h.agentManager.GetStreamState(threadID); ss != nil && ss.Active {
@@ -1394,6 +1398,10 @@ func (h *ChatHandler) StopThread(w http.ResponseWriter, r *http.Request) {
 			cancel()
 			stopped = true
 		}
+	}
+	// Teammates working in the background on this thread stop too.
+	if h.agentManager.StopBackground(threadID) {
+		stopped = true
 	}
 
 	// Keep whatever was written. The old behaviour discarded it and saved the

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Chief replies right away. Teammates it brings in work in the background and post in the room when they're done, so a long job like a blog post no longer holds the chat on "Thinking…". Stop still stops them.
+- When several agents are working, the lead sits on top and its teammates branch off below it.
+- The desktop app is back as a thin 3.0 wrapper and shows the right version on its splash.
+
 ## 3.0.0 — One team, one room (2026-12-08)
 
 OpenPaw gets simpler. One chief-of-staff team, one forever chat.

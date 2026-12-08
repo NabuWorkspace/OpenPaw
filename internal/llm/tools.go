@@ -32,6 +32,7 @@ func BuildDelegateTaskDef() ToolDef {
 				},
 				"maxItems": 5,
 			},
+			"wait": map[string]interface{}{"type": "boolean", "description": "Default false: teammates work in the background and post when done, and you reply right away. Set true only for a quick opinion you need before you can answer."},
 		},
 		"required": []string{"tasks"},
 	})
@@ -39,7 +40,7 @@ func BuildDelegateTaskDef() ToolDef {
 		Type: "function",
 		Function: FunctionDef{
 			Name:        "delegate_task",
-			Description: "Bring teammates into this chat. Each one sees the recent conversation, works in parallel, and posts its reply in the chat under its own name; you get their replies back to synthesize.",
+			Description: "Bring teammates into this chat. Each one sees the recent conversation, works in parallel, and posts its reply in the chat under its own name. By default they work in the background and you reply right away; with wait=true you get their replies back to synthesize.",
 			Parameters:  params,
 		},
 	}
