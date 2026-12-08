@@ -1,7 +1,13 @@
 package auth
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -23,6 +29,40 @@ type Claims struct {
 type Service struct {
 	jwtSecret []byte
 	tokenTTL  time.Duration
+
+	// Local clients on this machine (Build's daemon) authenticate with the
+	// token in <dataDir>/api.token instead of a login. LocalUser names the
+	// account they act as (the admin).
+	localToken string
+	LocalUser  func() (id, username string)
+}
+
+// LocalTokenFile is where the local-client token lives inside the data dir.
+const LocalTokenFile = "api.token"
+
+// LoadLocalToken reads <dataDir>/api.token, creating it (0600) on first run.
+// Anyone who can read that file already owns this account's data.
+func (s *Service) LoadLocalToken(dataDir string) error {
+	path := filepath.Join(dataDir, LocalTokenFile)
+	if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) >= 32 {
+		s.localToken = strings.TrimSpace(string(b))
+		return nil
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return err
+	}
+	tok := hex.EncodeToString(buf)
+	if err := os.WriteFile(path, []byte(tok+"\n"), 0600); err != nil {
+		return err
+	}
+	s.localToken = tok
+	return nil
+}
+
+// IsLocalToken reports whether tok is the local-client token.
+func (s *Service) IsLocalToken(tok string) bool {
+	return s.localToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(s.localToken)) == 1
 }
 
 func NewService(jwtSecret string) *Service {

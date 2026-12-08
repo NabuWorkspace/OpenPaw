@@ -20,6 +20,7 @@ type contextKey string
 const (
 	UserIDKey    contextKey = "userID"
 	UsernameKey  contextKey = "username"
+	localClientKey contextKey = "localClient"
 	RequestIDKey contextKey = "requestID"
 )
 
@@ -113,6 +114,20 @@ func Auth(authService *auth.Service) func(http.Handler) http.Handler {
 
 			if tokenStr == "" {
 				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+				return
+			}
+
+			// Build's daemon on this machine, using <dataDir>/api.token.
+			if authService.IsLocalToken(tokenStr) && authService.LocalUser != nil {
+				id, name := authService.LocalUser()
+				if id == "" {
+					http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+					return
+				}
+				ctx := context.WithValue(r.Context(), UserIDKey, id)
+				ctx = context.WithValue(ctx, UsernameKey, name)
+				ctx = context.WithValue(ctx, localClientKey, true)
+				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
 
@@ -233,6 +248,12 @@ func RateLimit(limit int, window time.Duration) func(http.Handler) http.Handler 
 func CSRFProtection(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" || r.Method == "HEAD" || r.Method == "OPTIONS" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// CSRF rides on cookies; the local token is a header a browser
+		// never sends on its own.
+		if local, _ := r.Context().Value(localClientKey).(bool); local {
 			next.ServeHTTP(w, r)
 			return
 		}

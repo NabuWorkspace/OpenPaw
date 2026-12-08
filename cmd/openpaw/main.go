@@ -117,6 +117,15 @@ func main() {
 
 	// Initialize services
 	authService := auth.NewService(jwtSecret)
+	// Build's daemon reads <dataDir>/api.token to manage the team from Build.
+	if err := authService.LoadLocalToken(cfg.DataDir); err != nil {
+		logger.Error("Local client token unavailable: %v", err)
+	}
+	authService.LocalUser = func() (string, string) {
+		var id, name string
+		db.QueryRow("SELECT id, username FROM users ORDER BY created_at LIMIT 1").Scan(&id, &name)
+		return id, name
+	}
 
 	sched := scheduler.New(db)
 	sched.Start()
