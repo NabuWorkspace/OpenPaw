@@ -241,6 +241,33 @@ service-logs:
     tail -f ~/.openpaw/logs/openpaw.log
 
 # ============================================
+# DESKTOP (Tauri wrapper, macOS arm64)
+# ============================================
+
+# Stamp VERSION into the Tauri config, build the sidecar and OpenPaw.app (unsigned)
+desktop: frontend-build
+    sed -i '' -E 's/^  "version": "[^"]*"/  "version": "{{app_version}}"/' desktop/src-tauri/tauri.conf.json
+    sed -i '' -E 's/^version = "[^"]*"/version = "{{app_version}}"/' desktop/src-tauri/Cargo.toml
+    mkdir -p desktop/src-tauri/binaries
+    CGO_ENABLED=1 go build {{go_tags}} -ldflags "-s -w -X main.version={{app_version}}" -o desktop/src-tauri/binaries/openpaw-aarch64-apple-darwin ./cmd/openpaw
+    cd desktop && npm ci && npx tauri build --bundles app
+    @echo "Built desktop/src-tauri/target/release/bundle/macos/OpenPaw.app v{{app_version}}"
+
+# Sign (Developer ID, hardened runtime), notarize and staple the built OpenPaw.app
+desktop-sign profile="farmwork-tycoon" identity="Developer ID Application: Wynter Jones (7X2UF4FZHC)":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    app=desktop/src-tauri/target/release/bundle/macos/OpenPaw.app
+    codesign --force --options runtime --timestamp --sign "{{identity}}" "$app/Contents/MacOS/openpaw"
+    codesign --force --options runtime --timestamp --sign "{{identity}}" "$app"
+    codesign --verify --deep --strict "$app"
+    rm -f /tmp/OpenPaw-notarize.zip
+    ditto -c -k --keepParent "$app" /tmp/OpenPaw-notarize.zip
+    xcrun notarytool submit /tmp/OpenPaw-notarize.zip --keychain-profile "{{profile}}" --wait
+    xcrun stapler staple "$app"
+    spctl -a -vv "$app"
+
+# ============================================
 # NAVIGATION
 # ============================================
 
