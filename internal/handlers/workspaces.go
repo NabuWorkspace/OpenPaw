@@ -238,6 +238,8 @@ func (h *WorkspacesHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Default keeps its own room; this one becomes a past chat there.
+	h.db.Exec("UPDATE chat_threads SET is_room = 0 WHERE workspace_id = ? AND is_room = 1", id)
 	// Reassign scoped rows to the Default workspace to avoid data loss.
 	for _, tbl := range []string{"chat_threads", "dashboards", "context_files", "context_folders", "todo_lists"} {
 		h.db.Exec("UPDATE "+tbl+" SET workspace_id = ? WHERE workspace_id = ?", DefaultWorkspaceID, id)

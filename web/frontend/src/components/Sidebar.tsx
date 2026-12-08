@@ -1,81 +1,26 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { NavLink, useLocation } from "react-router";
+import { NavLink } from "react-router";
 import {
-  MessageSquare,
-  Inbox as InboxIcon,
-  Bot,
-  LayoutDashboard,
-  Clock,
-  FileText,
-  Settings,
-  ListTodo,
-  ChevronDown,
-  ChevronsUpDown,
   Check,
   Plus,
-  MoreHorizontal,
   ImagePlus,
   Settings2,
   Trash2,
-  Brain,
-  FolderOpen,
-  Users,
-  Loader2,
 } from "lucide-react";
-import { api, type WSMessage } from "../lib/api";
+import type { WSMessage } from "../lib/api";
 import { workspaces, notificationsApi } from "../lib/api-helpers";
 import { useWebSocket } from "../lib/useWebSocket";
 import type { Workspace } from "../lib/types";
 import { startWindowDrag } from "../lib/tauri";
 import { Button } from "./Button";
 import { useActiveChats } from "../hooks/useActiveChats";
-import { useActiveEngineLabel } from "../lib/provider";
-import { useHotkeys } from "../contexts/hotkeys";
 import { useReportsToBuild } from "../hooks/useReportsToBuild";
-import { CollapsedRail, CollapseButton } from "./CollapsedRail";
-import { navigationHotkeyLabel } from "../lib/app-navigation";
+import { APP_NAV_ITEMS } from "../lib/app-navigation";
 
-function HotkeyBadge({ itemId }: { itemId: string }) {
-  const { showBadges, enabled, modifier, bindings } = useHotkeys();
-  const key = bindings[itemId];
-  if (!showBadges || !enabled || !key) return null;
-  return (
-    <kbd className="ml-auto flex-shrink-0 rounded border border-border-1 bg-surface-0/60 px-1 py-0.5 text-[9px] font-medium leading-none text-text-3">
-      {navigationHotkeyLabel(modifier, key)}
-    </kbd>
-  );
-}
+type NavItem = (typeof APP_NAV_ITEMS)[number];
 
-type NavItem = {
-  to: string;
-  icon: typeof LayoutDashboard;
-  label: string;
-  featured?: boolean;
-};
-type NavGroup = { items: NavItem[] };
-
-// The places you go all day sit at the top level. Team and configuration
-// screens are folded into named groups so the primary nav stays short.
-const navGroups: NavGroup[] = [
-  {
-    items: [
-      { to: "/chat", icon: MessageSquare, label: "Chats" },
-      { to: "/inbox", icon: InboxIcon, label: "Inbox" },
-    ],
-  },
-];
-
-const teamItems: NavItem[] = [
-  { to: "/agents", icon: Bot, label: "Agents" },
-  { to: "/files", icon: FolderOpen, label: "Files" },
-  { to: "/todo-lists", icon: ListTodo, label: "Tasks" },
-  { to: "/scheduler", icon: Clock, label: "Scheduler" },
-];
-
-const moreItems: NavItem[] = [
-  { to: "/logs", icon: FileText, label: "Logs" },
-  { to: "/settings", icon: Settings, label: "Settings" },
-];
+const navItems = APP_NAV_ITEMS.filter(item => item.group !== 'More');
+const footerItems = APP_NAV_ITEMS.filter(item => item.group === 'More');
 
 /**
  * Unread count for the Inbox nav item.
@@ -239,24 +184,21 @@ function WorkspaceSwitcher() {
     );
 
   return (
-    <div ref={ref} className="relative px-2 pt-1 pb-1">
+    <div ref={ref} className="relative">
       <button
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="menu"
-        title="Switch workspace"
-        className={`w-full flex items-center gap-2 rounded-lg border border-border-0 bg-surface-2 hover:bg-surface-3 transition-colors cursor-pointer px-2.5 py-2`}
+        aria-label={`Workspace: ${activeName}`}
+        title={activeName}
+        className="block rounded-xl ring-1 ring-border-1 hover:ring-accent-primary/60 transition-shadow cursor-pointer"
       >
-        {badge(active, "w-6 h-6")}
-        <span className="flex-1 min-w-0 text-left text-sm font-medium text-text-1 truncate">
-          {activeName}
-        </span>
-        <ChevronsUpDown className="w-4 h-4 text-text-3 flex-shrink-0" aria-hidden="true" />
+        {badge(active, "w-11 h-11 !rounded-xl !text-base")}
       </button>
 
       {open && (
         <div
-          className={`absolute z-50 rounded-lg border border-border-0 bg-surface-1 shadow-xl py-1 left-2 right-2 top-full mt-1`}
+          className="absolute z-50 left-full top-0 ml-3 w-64 rounded-xl border border-border-0 bg-surface-1 shadow-xl py-1"
           role="menu"
         >
           <p className="px-3 py-1 text-xs font-semibold text-text-2">
@@ -406,207 +348,54 @@ function WorkspaceSwitcher() {
   );
 }
 
-/**
- * A collapsible nav group ("Team", "More").
- *
- * Collapsed sidebar has no room for a label, so the group flattens to its icons
- * — the disclosure only exists to save vertical space, which is not the
- * constraint at 64px wide.
- */
-function NavGroupNav({
-  label,
-  icon: GroupIcon,
-  items,
-  defaultOpen = false,
-}: {
-  label: string;
-  icon: typeof LayoutDashboard;
-  items: NavItem[];
-  defaultOpen?: boolean;
-}) {
-  const location = useLocation();
-  const hasActive = items.some((i) => location.pathname === i.to);
-  const [open, setOpen] = useState(hasActive || defaultOpen);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (hasActive) setOpen(true);
-  }, [hasActive]);
-
-  return (
-    <div>
-      <button
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 ${
-          open
-            ? "text-text-1"
-            : "text-text-2 hover:text-text-1 hover:bg-surface-2"
-        }`}
-      >
-        <GroupIcon className="flex-shrink-0 w-5 h-5" />
-        <span className="flex-1 text-left">{label}</span>
-        <ChevronDown
-          className={`w-4 h-4 text-text-3 transition-transform ${open ? "rotate-180" : ""}`}
-          aria-hidden="true"
-        />
-      </button>
-
-      {open && (
-        <div className="mt-0.5 ml-4 pl-2 border-l border-border-0 space-y-0.5">
-          {items.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 ${
-                  isActive
-                    ? "bg-accent-muted text-accent-text"
-                    : "text-text-2 hover:text-text-1 hover:bg-surface-2"
-                }`
-              }
-            >
-              <item.icon className="flex-shrink-0 w-4 h-4" />
-              <span>{item.label}</span>
-              <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks')} />
-            </NavLink>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-interface SidebarProps {
-  collapsed: boolean;
-  onToggle: () => void;
-}
-
-export function Sidebar({ collapsed, onToggle }: SidebarProps) {
+export function Sidebar() {
   const reportsToBuild = useReportsToBuild();
-  const engine = useActiveEngineLabel();
   const unread = useUnreadCount();
-  const workingChats = useActiveChats().length;
-  const [version, setVersion] = useState("");
-  useEffect(() => {
-    api.get<{ version: string }>("/system/info").then((d) => setVersion(d.version || "")).catch(() => {});
-  }, []);
-  const openWynter = (e: React.MouseEvent) => {
-    e.preventDefault();
-    api.post("/system/open-external", { url: "https://wynter.ai" }).catch(() => {});
-  };
-  if (collapsed) {
-    // pt-9 keeps the chevron clear of the desktop window buttons.
-    return (
-      <aside
-        data-tauri-drag-region
-        onMouseDown={startWindowDrag}
-        className="hidden md:flex flex-col bg-surface-1 border-r border-border-0 relative z-[1] pt-9"
-      >
-        <CollapsedRail label="Sidebar" side="left" onExpand={onToggle} className="flex-1" />
-      </aside>
-    );
-  }
+  const working = useActiveChats().length > 0;
+  const items = navItems.filter(item => !(reportsToBuild && item.to === "/inbox"));
 
   return (
     <aside
       data-tauri-drag-region
       onMouseDown={startWindowDrag}
-      className="hidden md:flex flex-col bg-surface-1 border-r border-border-0 relative z-[1] w-56"
+      className="hidden md:flex w-[76px] flex-shrink-0 flex-col items-center gap-1 bg-surface-1 border-r border-border-0 relative z-[2] pt-9 pb-3"
     >
-      <div data-tauri-drag-region className="flex flex-shrink-0 items-start gap-2 pt-9 pb-2.5 pl-4 pr-2">
-        <img
-          src="/logo-transparent.png"
-          alt="OpenPaw"
-          className="min-w-0 flex-1 h-auto object-contain pointer-events-none select-none"
-        />
-        <CollapseButton label="Sidebar" side="left" onCollapse={onToggle} />
-      </div>
       <WorkspaceSwitcher />
-      <nav data-tauri-drag-region className="op-sidebar-nav flex-1 px-2 pb-3 overflow-y-auto">
-        {navGroups.map((group, gi) => (
-          <div key={gi}>
-            <div className="mx-3 my-2 border-b border-border-0" />
-            <div className="space-y-0.5">
-              {group.items.filter(item => !(reportsToBuild && item.to === "/inbox")).map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  className={({ isActive }) =>
-                    `flex items-center gap-3 px-3 rounded-lg text-sm font-medium transition-all duration-150 ${
-                      item.featured ? "py-3" : "py-2.5"
-                    } ${
-                      isActive
-                        ? item.featured
-                          ? "bg-accent-primary/15 text-accent-text"
-                          : "bg-accent-muted text-accent-text"
-                        : item.featured
-                          ? "text-text-2 hover:text-text-1 hover:bg-surface-2"
-                          : "text-text-2 hover:text-text-1 hover:bg-surface-2"
-                    }`
-                  }
-                >
-                  <span className="relative flex-shrink-0">
-                    <item.icon className="w-5 h-5" />
-                  </span>
-                  <span className={item.featured ? "font-semibold" : ""}>
-                    {item.label}
-                  </span>
-                  {item.to === "/inbox" && unread > 0 && (
-                    <span className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-accent-primary text-white text-[10px] font-bold flex items-center justify-center leading-none">
-                      {unread > 99 ? "99+" : unread}
-                    </span>
-                  )}
-                  {/* A chat keeps working after you navigate away from it, and
-                      until now nothing on this screen said so — the only clue
-                      was the dock, which the user can collapse. */}
-                  {item.to === "/chat" && workingChats > 0 && (
-                    <span
-                      className="ml-auto flex flex-shrink-0 items-center gap-1 text-accent-primary"
-                      title={`${workingChats} chat${workingChats > 1 ? "s" : ""} still working`}
-                    >
-                      {workingChats > 1 && (
-                        <span className="text-[10px] font-semibold leading-none tabular-nums">{workingChats}</span>
-                      )}
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                      <span className="sr-only">
-                        {workingChats} chat{workingChats > 1 ? "s" : ""} still working
-                      </span>
-                    </span>
-                  )}
-                  <HotkeyBadge itemId={item.to.replace('/', '').replace('todo-lists', 'tasks')} />
-                </NavLink>
-              ))}
-            </div>
-          </div>
+      <nav aria-label="Main" className="mt-3 flex w-full flex-1 flex-col items-center gap-1">
+        {items.map(item => (
+          <RailLink key={item.to} item={item} badge={item.to === "/inbox" ? unread : 0} working={item.to === "/chat" && working} />
         ))}
-        <NavGroupNav label="Team" icon={Users} items={teamItems} defaultOpen />
-        <NavGroupNav label="More" icon={MoreHorizontal} items={moreItems} />
       </nav>
-
-      <div className="border-t border-border-0">
-          <div className="px-4 pb-4 pt-3">
-            <p className="text-[11px] font-medium text-text-3 mb-1.5 flex items-center gap-1.5">
-              <Brain className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
-              {engine}
-            </p>
-            <p className="text-[10px] text-text-3 mb-2" aria-hidden="true">
-              &copy; OpenPaw{version ? ` - v${version}` : ""}
-            </p>
-            <a
-              href="https://wynter.ai"
-              onClick={openWynter}
-              title="Made by Wynter — visit wynter.ai"
-              className="block w-[40%] opacity-50 hover:opacity-90 transition-opacity cursor-pointer"
-            >
-              <img
-                src="/wynter-logo.png"
-                alt="Wynter"
-                className="w-full h-auto object-contain select-none"
-              />
-            </a>
-          </div>
-      </div>
+      {footerItems.map(item => <RailLink key={item.to} item={item} />)}
     </aside>
+  );
+}
+
+function RailLink({ item, badge = 0, working = false }: { item: NavItem; badge?: number; working?: boolean }) {
+  return (
+    <NavLink to={item.to} className="group flex w-full flex-col items-center gap-1 py-1 text-[11px] font-medium" title={item.label}>
+      {({ isActive }) => (
+        <>
+          <span
+            className={`relative flex h-9 w-11 items-center justify-center rounded-xl transition-colors ${
+              isActive ? "bg-accent-primary text-white shadow-sm" : "text-text-2 group-hover:bg-surface-2 group-hover:text-text-0"
+            }`}
+          >
+            <item.icon className="h-[19px] w-[19px]" aria-hidden="true" />
+            {badge > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent-primary px-1 text-[10px] font-bold leading-none text-white ring-2 ring-surface-1">
+                {badge > 99 ? "99+" : badge}
+              </span>
+            )}
+            {working && (
+              <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-surface-1 motion-safe:animate-pulse">
+                <span className="sr-only">The team is working</span>
+              </span>
+            )}
+          </span>
+          <span className={isActive ? "text-text-0" : "text-text-2 group-hover:text-text-0"}>{item.label}</span>
+        </>
+      )}
+    </NavLink>
   );
 }

@@ -409,7 +409,7 @@ function KeyboardTabForm({ hotkeys }: { hotkeys: HotkeysValue }) {
         <div className="mb-4">
           <h3 className="text-sm font-semibold text-text-1">Navigation keys</h3>
           <p className="mt-1 text-xs text-text-3">
-            Use one letter, number, or punctuation key. {hotkeyLabel(modifier, "P")} and {hotkeyLabel(modifier, "N")} are reserved for the palette and a new chat. Letter navigation uses Shift so editing shortcuts keep working.
+            Use one letter, number, or punctuation key. {hotkeyLabel(modifier, "P")} and {hotkeyLabel(modifier, "N")} are reserved for the palette and messaging the team. Letter navigation uses Shift so editing shortcuts keep working.
           </p>
         </div>
         <div className="divide-y divide-border-0 overflow-hidden rounded-xl border border-border-0">

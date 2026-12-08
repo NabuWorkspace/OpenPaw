@@ -378,7 +378,7 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 	}
 
 	if m.Build != nil {
-		cfg.System += "\n\n---\n\n" + buildBuildPromptSection()
+		cfg.System += "\n\n---\n\n" + buildBuildPromptSection(m.Build.Up(ctx))
 		cfg.ExtraTools = append(cfg.ExtraTools, BuildBuildToolDefs()...)
 		for name, handler := range MakeBuildToolHandlers(m.db, m.Build, agentRoleSlug, threadID) {
 			cfg.ExtraHandlers[name] = handler

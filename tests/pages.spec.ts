@@ -185,23 +185,6 @@ test.describe('Empty states', () => {
   });
 });
 
-test.describe('Rapid actions', () => {
-  test('double-clicking new chat does not create duplicates', async ({ page }) => {
-    await page.goto('/chat');
-    await page.waitForLoadState('networkidle');
-
-    // Rapidly click "New Chat" twice
-    const newChatBtn = page.getByRole('button', { name: /new chat/i }).first();
-    await newChatBtn.dblclick();
-
-    // Wait a moment for any duplicate creation
-    await page.waitForTimeout(1000);
-
-    // Verify textarea is visible (at least one chat was created)
-    await expect(page.locator('textarea[placeholder*="Ask anything"]')).toBeVisible({ timeout: 5_000 });
-  });
-});
-
 test.describe('Console errors', () => {
   test('no console errors on page load', async ({ page }) => {
     const errors: string[] = [];

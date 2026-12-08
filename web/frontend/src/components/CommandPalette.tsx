@@ -152,13 +152,13 @@ export function CommandPalette() {
     main.unshift({
       kind: 'action',
       id: 'new-chat',
-      label: 'New chat',
-      description: 'Start a fresh conversation',
+      label: 'Message the team',
+      description: 'Jump to the team room and start typing',
       group: 'Actions',
       action: 'new-chat',
       icon: MessageSquarePlus,
       keyCode: hotkeyLabel(modifier, 'N'),
-      keywords: 'new chat conversation',
+      keywords: 'new chat message team room conversation',
     });
     return [...main, ...settingsLinks];
   }, [bindings, modifier, navItems]);

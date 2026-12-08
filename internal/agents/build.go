@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,6 +28,32 @@ type BuildClient struct {
 	BaseURL   string
 	TokenFile string
 	http      *http.Client
+
+	upMu sync.Mutex
+	upAt time.Time
+	up   bool
+}
+
+// Up reports whether Build answers on this machine. Any HTTP reply counts;
+// only a connection failure or timeout means it is not running. Cached for a
+// minute so prompt assembly never waits on it more than once.
+func (c *BuildClient) Up(ctx context.Context) bool {
+	c.upMu.Lock()
+	defer c.upMu.Unlock()
+	if !c.upAt.IsZero() && time.Since(c.upAt) < time.Minute {
+		return c.up
+	}
+	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	c.up = false
+	if req, err := http.NewRequestWithContext(ctx, http.MethodHead, c.BaseURL+"/api/sessions", nil); err == nil {
+		if resp, err := c.http.Do(req); err == nil {
+			resp.Body.Close()
+			c.up = true
+		}
+	}
+	c.upAt = time.Now()
+	return c.up
 }
 
 // NewBuildClient points at buildd on this machine. OPENPAW_BUILD_URL and
@@ -193,7 +220,13 @@ func BuildBuildToolDefs() []llm.ToolDef {
 	}
 }
 
-func buildBuildPromptSection() string {
+func buildBuildPromptSection(buildUp bool) string {
+	if !buildUp {
+		return "## BUILD (CODING STUDIO)\n" +
+			"Build, the user's coding app, is not running on this machine, so `build_dispatch` and `build_sessions` will fail. " +
+			"When the user explicitly asks for coding work, you may do it directly in the workspace folder with your own tools. " +
+			"For bigger jobs, suggest they install or open Build and hand it over there. Do not start coding unasked.\n"
+	}
 	return "## BUILD (CODING STUDIO)\n" +
 		"You do not write code here. Coding, repo changes, tests, and anything needing a terminal go to Build with `build_dispatch` " +
 		"(a clear brief: folder, goal, done-when). Check progress with `build_sessions`. Use `notify_phone` sparingly, only for decisions or blockers.\n"

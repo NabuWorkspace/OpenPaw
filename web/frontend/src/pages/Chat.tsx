@@ -1,40 +1,29 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import { markdownLinkComponents } from '../components/MarkdownLink';
 import { useParams, useNavigate } from 'react-router';
 import {
-  Plus, MessageSquare, ArrowUp,
-  ChevronDown, ChevronLeft, ChevronRight, ChevronUp, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Loader2, Trash2, Pencil, Check, X,
- Square, Users, AlertTriangle,
-  Paperclip, FolderOpen, FolderPlus, ListTodo, Bot, CircleCheck, CircleDot, Pin, Sparkles,
-  Clock, CornerDownLeft,
+  Plus, MessageSquare, ArrowUp, Loader2, X, Square, History,
+  Paperclip, FolderOpen, FolderPlus, Clock, CornerDownLeft,
 } from 'lucide-react';
 import { Header } from '../components/Header';
-import { CollapsedRail, CollapseButton } from '../components/CollapsedRail';
 import { Button } from '../components/Button';
-import { SearchBar } from '../components/SearchBar';
-import { Modal } from '../components/Modal';
-import { api, type ChatThread, type ChatMessage, type AgentRole, type StreamEvent, type WSMessage, type ThreadStats, type ThreadMember, type SubAgentTask, contextApi, type PastedImage, threadMembers } from '../lib/api';
-import { todoApi, threadPins } from '../lib/api-helpers';
-import { CLI_CONTEXT_LIMIT } from '../lib/provider';
-import type { TodoItem, ThreadPin } from '../lib/types';
+import { api, type ChatThread, type ChatMessage, type AgentRole, type StreamEvent, type WSMessage, type SubAgentTask, contextApi, type PastedImage } from '../lib/api';
 import { useToast } from '../components/Toast';
 import { EnginePicker } from '../components/chat/EnginePicker';
-import { ContextRing } from '../components/chat/ContextRing';
+import { TeamAvatars, PastChats } from '../components/chat/TeamBar';
 import { useAuth } from '../contexts/AuthContext';
 import { useWebSocket } from '../lib/useWebSocket';
-import { timeAgo, getToolDetail, resolveMessageRole } from '../lib/chatUtils';
+import { getToolDetail, resolveMessageRole } from '../lib/chatUtils';
 import { MessageBubble, StreamingMessage, AgentAvatar } from '../components/chat/MessageBubbles';
 import { ApprovalCard, type PendingApproval } from '../components/chat/ApprovalCard';
 import { MessageThreadPanel } from '../components/chat/MessageThreadPanel';
 import { SplitDivider } from '../components/chat/SplitDivider';
-import { useThreadList } from '../hooks/useThreadList';
 import { useStreamingState } from '../hooks/useStreamingState';
 import { useAutocomplete } from '../hooks/useAutocomplete';
-import { useViewToggles } from '../contexts/viewToggles';
 import { activatePathInsertionTarget, clearPathInsertionTarget } from '../lib/path-insertion';
 
+// The room opens on its newest messages; earlier ones load on request.
+const MESSAGE_PAGE = 10;
+const EARLIER_PAGE = 30;
 const THREAD_PANEL_MIN_WIDTH = 340;
 const THREAD_PANEL_MAX_WIDTH = 720;
 
@@ -73,15 +62,9 @@ export function Chat() {
   const chatNavigate = useNavigate();
   const { user } = useAuth();
   const { toast } = useToast();
-  const {
-    threads, setThreads,
-    threadSearch: search, setThreadSearch: setSearch,
-    threadPage, setThreadPage,
-    editingThread, setEditingThread,
-    editTitle, setEditTitle,
-    deleteTarget, setDeleteTarget,
-    editInputRef,
-  } = useThreadList();
+  // Past chats from before the team room; the room itself is not in this list.
+  const [threads, setThreads] = useState<ChatThread[]>([]);
+  const [roomId, setRoomId] = useState<string | null>(null);
   const {
     streamingText, setStreamingText, appendStreamingText,
     streamingTools, setStreamingTools,
@@ -94,7 +77,14 @@ export function Chat() {
     mentionIndex, setMentionIndex,
     mentionAnchorRef,
   } = useAutocomplete();
-  const [activeThread, setActiveThread] = useState<string | null>(() => localStorage.getItem('openpaw_active_thread'));
+  // The team room is home; /chat/:id opens a past chat or a linked one.
+  const activeThread = urlThreadId ?? roomId;
+  const inRoom = !!activeThread && activeThread === roomId;
+  const [hasEarlier, setHasEarlier] = useState(false);
+  // Which thread the messages on screen belong to, so the empty state never
+  // flashes while a room with history is still loading.
+  const [loadedThread, setLoadedThread] = useState<string | null>(null);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [threadRoot, setThreadRoot] = useState<ChatMessage | null>(null);
   const [threadPanelWidth, setThreadPanelWidth] = useState(() => {
@@ -149,12 +139,6 @@ export function Chat() {
   }, []);
   const [input, setInput] = useState('');
   const [agent] = useState('');
-  const [showThreads, setShowThreads] = useState(() => window.innerWidth >= 768);
-  // Chat list + right panel visibility come from the header's view-options
-  // menu so all three layout toggles live in one place.
-  const { chatList, chat, chatPanel, set: setViewToggle } = useViewToggles();
-  const chatCollapsed = !chat;
-  const threadsCollapsed = !chatList;
 
   const chatRowRef = useRef<HTMLDivElement>(null);
   const [sending, setSending] = useState(false);
@@ -170,15 +154,6 @@ export function Chat() {
   const keepMessagesPinnedRef = useRef(true);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => () => clearPathInsertionTarget('chat-composer'), []);
-  const THREADS_PER_PAGE = 10;
-
-  // Pinned (archived) chats: the sidebar tab, the explainer modal target, and
-  // the pin state of the thread currently open.
-  const [threadTab, setThreadTab] = useState<'all' | 'pinned'>('all');
-  const [pinTarget, setPinTarget] = useState<ChatThread | null>(null);
-  const [pinning, setPinning] = useState(false);
-  const [activePin, setActivePin] = useState<ThreadPin | null>(null);
-  const [transcriptOpen, setTranscriptOpen] = useState(false);
 
   // File attachment state
   const [pendingAttachments, setPendingAttachments] = useState<File[]>([]);
@@ -201,6 +176,19 @@ export function Chat() {
     r.name.toLowerCase().includes(mentionFilter.toLowerCase()) ||
     r.slug.toLowerCase().includes(mentionFilter.toLowerCase())
   ), [userRoles, mentionFilter]);
+
+  // From the team avatars: address someone without hunting for the @.
+  const mentionRole = (role: AgentRole) => {
+    const tag = `@${role.name} `;
+    setInput(prev => (prev.startsWith(tag) ? prev : tag + prev));
+    setTimeout(() => {
+      const ta = textareaRef.current;
+      if (!ta) return;
+      ta.focus();
+      ta.selectionStart = ta.selectionEnd = ta.value.length;
+      autoResize(ta);
+    }, 0);
+  };
 
   const insertMention = (role: AgentRole) => {
     const ta = textareaRef.current;
@@ -322,38 +310,6 @@ export function Chat() {
     }
   };
 
-  const [activeThreadIds, setActiveThreadIds] = useState<Set<string>>(new Set());
-  const [unreadThreadIds, setUnreadThreadIds] = useState<Set<string>>(new Set());
-  const [threadStats, setThreadStats] = useState<ThreadStats | null>(null);
-  const [compacting, setCompacting] = useState(false);
-  const [showCompactConfirm, setShowCompactConfirm] = useState(false);
-  const [members, setMembers] = useState<ThreadMember[]>([]);
-  // On a phone the panel is a drawer over the chat: it starts closed each
-  // visit rather than following the desktop's remembered setting.
-  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 767px)').matches);
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 767px)');
-    const onChange = () => setNarrow(mq.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
-  const [phonePanel, setPhonePanel] = useState(false);
-  const showRightPanel = narrow ? phonePanel : chatPanel;
-  const setShowRightPanel = (next: boolean | ((v: boolean) => boolean)) => {
-    const value = typeof next === 'function' ? next(showRightPanel) : next;
-    if (narrow) setPhonePanel(value);
-    else setViewToggle('chatPanel', value);
-  };
-  const [rightPanelCollapsed, setRightPanelCollapsedState] = useState(() => localStorage.getItem('openpaw_chat_panel_collapsed') === '1');
-  const setRightPanelCollapsed = (v: boolean) => {
-    localStorage.setItem('openpaw_chat_panel_collapsed', v ? '1' : '0');
-    setRightPanelCollapsedState(v);
-  };
-  const [sectionAgents, setSectionAgents] = useState(true);
-  const [sectionTodos, setSectionTodos] = useState(false);
-  const [todoLists, setTodoLists] = useState<{ id: string; name: string; color: string; total_items: number; completed_items: number }[]>([]);
-  const [todoExpandedList, setTodoExpandedList] = useState<string | null>(null);
-  const [todoItems, setTodoItems] = useState<Record<string, TodoItem[]>>({});
   const [routingIndicator, setRoutingIndicator] = useState<string | null>(null);
   const [activeAgentSlug, setActiveAgentSlug] = useState<string | null>(null);
   const [subAgentTasks, setSubAgentTasks] = useState<SubAgentTask[]>([]);
@@ -374,10 +330,7 @@ export function Chat() {
 
   const activeThreadRef = useRef(activeThread);
   activeThreadRef.current = activeThread;
-  const todoExpandedListRef = useRef(todoExpandedList);
-  todoExpandedListRef.current = todoExpandedList;
   const hadToolSinceLastTextRef = useRef(false);
-  const loadThreadsRef = useRef<(() => Promise<void>) | undefined>(undefined);
 
   // Reply-in-progress fallback. While the websocket is connected, agent_status
   // and agent_completed events drive completion and nothing polls; the timer
@@ -406,43 +359,12 @@ export function Chat() {
       }
     }
 
-    // Track which threads have active work (for sidebar indicators)
-    if (msg.type === 'agent_status' && threadId) {
-      const status = payload?.status as string;
-      if (status === 'analyzing' || status === 'thinking' || status === 'spawning') {
-        setActiveThreadIds(prev => { const next = new Set(prev); next.add(threadId); return next; });
-      } else if (status === 'done') {
-        setActiveThreadIds(prev => { const next = new Set(prev); next.delete(threadId); return next; });
-        loadThreadsRef.current?.();
-      }
-    }
-
-    if (msg.type === 'agent_completed' && threadId) {
-      setActiveThreadIds(prev => { const next = new Set(prev); next.delete(threadId); return next; });
-      loadThreadsRef.current?.();
-    }
-
-    // Thread member events
-    if (msg.type === 'thread_member_joined' && threadId && threadId === activeThreadRef.current) {
-      loadMembers(threadId);
-    }
-    if (msg.type === 'thread_member_removed' && threadId && threadId === activeThreadRef.current) {
-      loadMembers(threadId);
-    }
-
     // Live-update emoji reactions
     if (msg.type === 'message_reacted') {
       const messageId = payload?.message_id as string;
       const reactions = payload?.reactions as { emoji: string; source: string; count: number }[] | undefined;
       if (messageId) {
-        setMessages(prev => {
-          const updated = prev.map(m => m.id === messageId ? { ...m, reactions: reactions || [] } : m);
-          const found = prev.some(m => m.id === messageId);
-          if (!found) {
-            console.warn('[reaction] message not found in state:', messageId, 'active:', activeThreadRef.current, 'thread:', threadId);
-          }
-          return updated;
-        });
+        setMessages(prev => prev.map(m => m.id === messageId ? { ...m, reactions: reactions || [] } : m));
       }
     }
 
@@ -460,31 +382,9 @@ export function Chat() {
       }
     }
 
-    // Live-update todo lists when agents modify them
-    if (msg.type === 'todo_updated') {
-      loadTodoLists();
-      const listId = payload?.list_id as string;
-      if (listId && todoExpandedListRef.current === listId) {
-        loadTodoItems(listId);
-      }
-    }
-
     // Live-update agent avatars when agents change their own avatar
     if (msg.type === 'agent_avatar_updated') {
       loadRoles();
-    }
-
-    // Track unread messages for non-active threads
-    if (!isActiveThread && threadId) {
-      if (msg.type === 'agent_status') {
-        const status = payload?.status as string;
-        if (status === 'message_saved' || status === 'done') {
-          setUnreadThreadIds(prev => { const next = new Set(prev); next.add(threadId); return next; });
-        }
-      }
-      if (msg.type === 'agent_completed') {
-        setUnreadThreadIds(prev => { const next = new Set(prev); next.add(threadId); return next; });
-      }
     }
 
     if (!isActiveThread) return;
@@ -527,7 +427,7 @@ export function Chat() {
           setRoutingIndicator(null);
           setActiveAgentSlug(null);
           stopPolling();
-          if (threadId) { loadMessages(threadId); loadStats(threadId); }
+          if (threadId) loadMessages(threadId);
           setTimeout(() => textareaRef.current?.focus(), 100);
           break;
       }
@@ -637,13 +537,10 @@ export function Chat() {
       setRoutingIndicator(null);
       setActiveAgentSlug(null);
       stopPolling();
-      if (threadId) {
-        loadMessages(threadId);
-        loadStats(threadId);
-      }
+      if (threadId) loadMessages(threadId);
       setTimeout(() => textareaRef.current?.focus(), 100);
     }
-  }, [resetStreaming, setCostInfo, appendStreamingText, setStreamingTools, setThreads, stopPolling]);
+  }, [resetStreaming, setCostInfo, appendStreamingText, setStreamingTools, setThreads, stopPolling]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { connected: wsConnected } = useWebSocket({
     onMessage: handleWSMessage,
@@ -651,31 +548,22 @@ export function Chat() {
   });
 
   useEffect(() => {
-    const init = async () => {
-      try {
-        const data = await api.get<ChatThread[]>('/chat/threads');
-        const list = data || [];
-        setThreads(list);
-        // Clear stale activeThread from localStorage if thread no longer exists
-        const stored = localStorage.getItem('openpaw_active_thread');
-        if (stored && !list.some(t => t.id === stored)) {
-          setActiveThread(null);
-        }
-        initActiveThreadIds();
-      } catch (e) { console.warn('loadThreads init failed:', e); setThreads([]); setActiveThread(null); }
-      loadRoles();
-      loadTodoLists();
-    };
-    init();
-  }, [setThreads]);
+    api.get<ChatThread>('/chat/room')
+      .then(room => setRoomId(room.id))
+      .catch(e => { console.warn('load team room failed:', e); toast('error', 'Could not open the team room'); });
+    loadPastChats();
+    loadRoles();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Open thread from URL param (e.g. /chat/:threadId from notification click)
+  // "New chat" from the palette or hotkey now means: talk to the team.
   useEffect(() => {
-    if (urlThreadId && urlThreadId !== activeThread) {
-      setActiveThread(urlThreadId);
-      chatNavigate('/chat', { replace: true });
-    }
-  }, [urlThreadId]); // eslint-disable-line react-hooks/exhaustive-deps
+    const requested = () => {
+      chatNavigate('/chat');
+      setTimeout(() => textareaRef.current?.focus(), 50);
+    };
+    window.addEventListener('openpaw:new-chat', requested);
+    return () => window.removeEventListener('openpaw:new-chat', requested);
+  }, [chatNavigate]);
 
   useEffect(() => {
     // Clear all transient streaming/thinking state when switching threads
@@ -691,59 +579,35 @@ export function Chat() {
     setRoutingIndicator(null);
     setActiveAgentSlug(null);
     setThreadRoot(null);
+    setMessages([]);
+    setHasEarlier(false);
 
-    if (activeThread) {
-      // Clear unread indicator when switching to a thread
-      setUnreadThreadIds(prev => {
-        if (!prev.has(activeThread)) return prev;
-        const next = new Set(prev); next.delete(activeThread); return next;
-      });
+    if (!activeThread) return;
+    // The activity dock reads this to skip the chat already on screen.
+    localStorage.setItem('openpaw_active_thread', activeThread);
+    loadMessages(activeThread);
 
-      // Immediately clear stale sidebar indicator; status check / WebSocket will restore if truly active
-      setActiveThreadIds(prev => {
-        if (!prev.has(activeThread)) return prev;
-        const next = new Set(prev); next.delete(activeThread); return next;
-      });
-
-      localStorage.setItem('openpaw_active_thread', activeThread);
-      loadMessages(activeThread);
-      loadStats(activeThread);
-      loadMembers(activeThread);
-      // Pin state decides whether this thread renders as a read-only archive.
-      setTranscriptOpen(false);
-      threadPins.get(activeThread)
-        .then(p => setActivePin(p.pinned ? p : null))
-        .catch(() => setActivePin(null));
-
-      // Recover streaming state if agent is mid-stream
-      api.get<{ active: boolean; stream_state?: { text: string; tools: { name: string; id: string; done: boolean; detail?: string }[]; agent_slug: string; active: boolean; approval?: PendingApproval } }>(`/chat/threads/${activeThread}/status`).then(status => {
-        if (status.stream_state && status.stream_state.active) {
-          const ss = status.stream_state;
-          if (ss.approval) setPendingApproval(ss.approval);
-          if (ss.text) setStreamingText(ss.text);
-          if (ss.agent_slug) setActiveAgentSlug(ss.agent_slug);
-          if (ss.tools && ss.tools.length > 0) {
-            setStreamingTools(ss.tools.map(t => ({ name: t.name, id: t.id, done: t.done, detail: t.detail || '' })));
-          }
-          setStreamActive(true);
-          setThinking(false);
-          setWorkStatus(null);
-          setActiveThreadIds(prev => { const next = new Set(prev); next.add(activeThread!); return next; });
-        } else if (status.active) {
-          setThinking(true);
-          setWorkStatus('Working...');
-          setActiveThreadIds(prev => { const next = new Set(prev); next.add(activeThread!); return next; });
+    // Recover streaming state if agent is mid-stream
+    api.get<{ active: boolean; stream_state?: { text: string; tools: { name: string; id: string; done: boolean; detail?: string }[]; agent_slug: string; active: boolean; approval?: PendingApproval } }>(`/chat/threads/${activeThread}/status`).then(status => {
+      if (status.stream_state && status.stream_state.active) {
+        const ss = status.stream_state;
+        if (ss.approval) setPendingApproval(ss.approval);
+        if (ss.text) setStreamingText(ss.text);
+        if (ss.agent_slug) setActiveAgentSlug(ss.agent_slug);
+        if (ss.tools && ss.tools.length > 0) {
+          setStreamingTools(ss.tools.map(t => ({ name: t.name, id: t.id, done: t.done, detail: t.detail || '' })));
         }
-      }).catch((e) => { console.warn('recoverStreamState failed:', e); });
+        setStreamActive(true);
+        setThinking(false);
+        setWorkStatus(null);
+      } else if (status.active) {
+        setThinking(true);
+        setWorkStatus('Working...');
+      }
+    }).catch((e) => { console.warn('recoverStreamState failed:', e); });
 
-      setTimeout(() => textareaRef.current?.focus(), 100);
-    } else {
-      localStorage.removeItem('openpaw_active_thread');
-      setMessages([]);
-      setThreadStats(null);
-      setMembers([]);
-    }
-  }, [activeThread, resetStreaming, setStreamingText, setStreamingTools, stopPolling]);
+    setTimeout(() => textareaRef.current?.focus(), 100);
+  }, [activeThread, resetStreaming, setStreamingText, setStreamingTools, stopPolling]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Persist the composer draft per-thread so navigating away and back (which
   // unmounts this page) keeps whatever you'd typed. Restore on thread change,
@@ -761,19 +625,21 @@ export function Chat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [input]);
 
-  const scrollTimeoutRef = useRef<number>(0);
   useEffect(() => {
     keepMessagesPinnedRef.current = true;
   }, [activeThread]);
 
+  // Follow new messages only while the reader is at the bottom. Loading
+  // earlier messages, or scrolling back to reread, must not yank them down.
+  const scrollTimeoutRef = useRef<number>(0);
   useEffect(() => {
-    if (!scrollTimeoutRef.current) {
-      scrollTimeoutRef.current = window.setTimeout(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-        scrollTimeoutRef.current = 0;
-      }, 150);
-    }
-  }, [messages, streamingText]);
+    if (!keepMessagesPinnedRef.current || scrollTimeoutRef.current) return;
+    scrollTimeoutRef.current = window.setTimeout(() => {
+      const scroller = messagesScrollRef.current;
+      if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+      scrollTimeoutRef.current = 0;
+    }, 60);
+  }, [messages, streamingText, thinking]);
 
   // The composer is a real flex child, so queued messages,
   // attachments, and a growing draft all reserve their own height. When that
@@ -792,44 +658,53 @@ export function Chat() {
     });
     observer.observe(composer);
     return () => observer.disconnect();
-  }, [activeThread, activePin?.pinned]);
+  }, [activeThread]);
 
-  const initActiveThreadIds = async () => {
-    try {
-      const data = await api.get<{ active_thread_ids: string[] }>('/chat/threads/active');
-      const candidates = data.active_thread_ids || [];
-      if (candidates.length === 0) { setActiveThreadIds(new Set()); return; }
-      const verified = new Set<string>();
-      await Promise.all(candidates.map(async (id) => {
-        try {
-          const status = await api.get<{ active: boolean; stream_state?: { active: boolean } }>(`/chat/threads/${id}/status`);
-          if (status.active || status.stream_state?.active) verified.add(id);
-        } catch { /* thread may not exist */ }
-      }));
-      setActiveThreadIds(verified);
-    } catch (e) { console.warn('initActiveThreadIds failed:', e); }
+  const loadPastChats = async () => {
+    try { setThreads((await api.get<ChatThread[]>('/chat/threads')) || []); }
+    catch (e) { console.warn('load past chats failed:', e); }
   };
 
-  const loadThreads = async () => {
-    try {
-      const data = await api.get<ChatThread[]>('/chat/threads');
-      const list = data || [];
-      setThreads(list);
-      if (activeThread && !list.some(t => t.id === activeThread)) {
-        setActiveThread(null);
-      }
-      initActiveThreadIds();
-    } catch (e) { console.warn('loadThreads failed:', e); setThreads([]); }
+  // The newest page, grown to cover whatever earlier pages were already
+  // opened, so a refresh after a reply never drops what the reader loaded.
+  const loadedCountRef = useRef(0);
+  loadedCountRef.current = messages.filter(m => !m.id.startsWith('temp-')).length;
+  const fetchLatest = async (threadId: string) => {
+    const limit = Math.max(MESSAGE_PAGE, loadedCountRef.current + 4);
+    const data = (await api.getFresh<ChatMessage[]>(`/chat/threads/${threadId}/messages?limit=${limit}`)) || [];
+    if (threadId === activeThreadRef.current) setHasEarlier(data.length >= limit);
+    return data;
   };
-  loadThreadsRef.current = loadThreads;
-  const loadMessages = async (threadId: string) => { try { const data = await api.getFresh<ChatMessage[]>(`/chat/threads/${threadId}/messages`); setMessages(data || []); } catch (e) { console.warn('loadMessages failed:', e); setMessages([]); } };
-  const loadStats = async (threadId: string) => { try { const data = await api.get<ThreadStats>(`/chat/threads/${threadId}/stats`); setThreadStats(data); } catch (e) { console.warn('loadStats failed:', e); setThreadStats(null); } };
+  const loadMessages = async (threadId: string) => {
+    try {
+      const data = await fetchLatest(threadId);
+      if (threadId === activeThreadRef.current) { setMessages(data); setLoadedThread(threadId); }
+    } catch (e) { console.warn('loadMessages failed:', e); }
+  };
+
+  // Prepend the page before the oldest loaded message and hold the reader's
+  // place: the content above grows, so scrollTop moves by the same amount.
+  const loadEarlier = async () => {
+    const oldest = messages.find(m => !m.id.startsWith('temp-'));
+    const scroller = messagesScrollRef.current;
+    if (!activeThread || !oldest || loadingEarlier) return;
+    setLoadingEarlier(true);
+    try {
+      const page = (await api.getFresh<ChatMessage[]>(`/chat/threads/${activeThread}/messages?limit=${EARLIER_PAGE}&before=${oldest.id}`)) || [];
+      const before = scroller ? scroller.scrollHeight - scroller.scrollTop : 0;
+      keepMessagesPinnedRef.current = false;
+      setHasEarlier(page.length >= EARLIER_PAGE);
+      setMessages(prev => [...page.filter(p => !prev.some(m => m.id === p.id)), ...prev]);
+      requestAnimationFrame(() => {
+        if (scroller) scroller.scrollTop = scroller.scrollHeight - before;
+      });
+    } catch (e) {
+      toast('error', e instanceof Error ? e.message : 'Could not load earlier messages');
+    } finally {
+      setLoadingEarlier(false);
+    }
+  };
   const loadRoles = async () => { try { const data = await api.get<AgentRole[]>('/agent-roles?enabled=true'); setRoles(data || []); } catch (e) { console.warn('loadRoles failed:', e); setRoles([]); } };
-  const loadMembers = async (threadId: string) => { try { const data = await threadMembers.list(threadId); setMembers(data || []); } catch (e) { console.warn('loadMembers failed:', e); setMembers([]); } };
-  const removeMember = async (slug: string) => {
-    if (!activeThread) return;
-    try { await threadMembers.remove(activeThread, slug); loadMembers(activeThread); } catch (e) { console.warn('removeMember failed:', e); }
-  };
   const handleReaction = async (messageId: string, emoji: string) => {
     try {
       const data = await api.post<{ message_id: string; reactions: { emoji: string; source: string; count: number }[] }>(`/chat/messages/${messageId}/reactions`, { emoji });
@@ -837,53 +712,7 @@ export function Chat() {
     } catch (e) { console.warn('handleReaction failed:', e); }
   };
 
-  const loadTodoLists = async () => {
-    try {
-      const data = await todoApi.summary();
-      setTodoLists(data || []);
-    } catch { setTodoLists([]); }
-  };
-
-  const loadTodoItems = async (listId: string) => {
-    try {
-      const data = await todoApi.listItems(listId);
-      setTodoItems(prev => ({ ...prev, [listId]: data || [] }));
-    } catch { /* ignore */ }
-  };
-
-  const toggleTodoItem = async (listId: string, itemId: string) => {
-    try {
-      await todoApi.toggleItem(listId, itemId);
-      loadTodoItems(listId);
-      loadTodoLists();
-    } catch { /* ignore */ }
-  };
-
-  const createThread = async () => {
-    try {
-      const thread = await api.post<ChatThread>('/chat/threads', { agent });
-      setThreads(prev => [thread, ...prev]);
-      setActiveThread(thread.id);
-      setMessages([]);
-      setShowThreads(false);
-    } catch (err) { toast('error', err instanceof Error ? err.message : 'Failed to create thread'); }
-  };
-
-
-  useEffect(() => {
-    const requested = () => {
-      if (sessionStorage.getItem('openpaw_new_chat_requested') !== 'true') return;
-      sessionStorage.removeItem('openpaw_new_chat_requested');
-      void createThread();
-    };
-    requested();
-    window.addEventListener('openpaw:new-chat', requested);
-    return () => window.removeEventListener('openpaw:new-chat', requested);
-    // createThread intentionally uses the current selected agent.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const finishTurn = (threadId: string) => {
+  const finishTurn = () => {
     resetStreaming();
     setStreamActive(false);
     setPendingApproval(null);
@@ -892,18 +721,16 @@ export function Chat() {
     setWorkStatus(null);
     setRoutingIndicator(null);
     setActiveAgentSlug(null);
-    setActiveThreadIds(prev => { const next = new Set(prev); next.delete(threadId); return next; });
     stopPolling();
   };
 
   const pollTick = async (threadId: string, sentMsgId: string) => {
     try {
-      const [msgs, status] = await Promise.all([
-        api.get<ChatMessage[]>(`/chat/threads/${threadId}/messages`),
+      const [latest, status] = await Promise.all([
+        fetchLatest(threadId),
         api.get<{ active: boolean }>(`/chat/threads/${threadId}/status`),
       ]);
-      const latest = msgs || [];
-      setMessages(latest);
+      if (threadId === activeThreadRef.current) setMessages(latest);
 
       const hasAssistantReply = latest.some(m => m.role === 'assistant' && m.id !== sentMsgId);
 
@@ -911,8 +738,7 @@ export function Chat() {
         setWorkStatus('Processing...');
         setThinking(true);
       } else if (hasAssistantReply) {
-        finishTurn(threadId);
-        loadThreads();
+        finishTurn();
       } else {
         setWorkStatus(null);
         setThinking(true);
@@ -926,7 +752,7 @@ export function Chat() {
     pollingRef.current = window.setInterval(() => {
       ticks++;
       // ~30 minutes at 2.5s: give up rather than poll forever.
-      if (ticks > 720) { finishTurn(threadId); return; }
+      if (ticks > 720) { finishTurn(); return; }
       void pollTick(threadId, sentMsgId);
     }, 2500);
   };
@@ -958,7 +784,6 @@ export function Chat() {
         if (status.active) {
           setThinking(true);
           setWorkStatus('Processing...');
-          setActiveThreadIds(prev => { const next = new Set(prev); next.add(activeThread); return next; });
           startPolling(activeThread, '');
         }
       } catch (e) { console.warn('checkOngoing failed:', e); }
@@ -995,7 +820,6 @@ export function Chat() {
   const deliverMessage = async (msg: QueuedMessage) => {
     const typed = msg.text;
     const threadId = msg.threadId;
-    const isFirstMessage = messages.length === 0;
 
     const attachFiles = msg.attachments;
     const images = msg.images;
@@ -1065,9 +889,6 @@ export function Chat() {
       setMessages(prev => prev.map(m => m.id === tempId ? saved : m));
       setSending(false);
       startPolling(threadId, saved.id);
-      if (isFirstMessage) {
-        setTimeout(() => loadThreads(), 5000);
-      }
     } catch (err) {
       toast('error', err instanceof Error ? err.message : 'Failed to send message');
       setSending(false);
@@ -1101,79 +922,6 @@ export function Chat() {
     deliverMessage(next);
   }, [busy, activeThread, queue]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const pinThread = async (thread: ChatThread) => {
-    setPinning(true);
-    try {
-      const result = await threadPins.pin(thread.id);
-      setThreads(prev => prev.map(t => t.id === thread.id ? { ...t, pinned: true } : t));
-      if (activeThread === thread.id) {
-        setActivePin({ pinned: true, pin_summary: result.pin_summary });
-      }
-      setPinTarget(null);
-      toast('success', 'Chat pinned and summarised');
-    } catch (err) {
-      toast('error', err instanceof Error ? err.message : 'Failed to pin chat');
-    } finally {
-      setPinning(false);
-    }
-  };
-
-  const unpinThread = async (thread: ChatThread) => {
-    try {
-      await threadPins.unpin(thread.id);
-      setThreads(prev => prev.map(t => t.id === thread.id ? { ...t, pinned: false } : t));
-      if (activeThread === thread.id) setActivePin(null);
-      toast('success', 'Chat unpinned — you can continue it now');
-    } catch (err) {
-      toast('error', err instanceof Error ? err.message : 'Failed to unpin chat');
-    }
-  };
-
-  const renameThread = async (threadId: string, title: string) => {
-    if (!title.trim()) { setEditingThread(null); return; }
-    try {
-      await api.put(`/chat/threads/${threadId}`, { title: title.trim() });
-      setThreads(prev => prev.map(t => t.id === threadId ? { ...t, title: title.trim() } : t));
-    } catch (err) { toast('error', err instanceof Error ? err.message : 'Failed to rename thread'); }
-    setEditingThread(null);
-  };
-
-  const startEditing = (thread: ChatThread) => {
-    setEditingThread(thread.id);
-    setEditTitle(thread.title);
-    setTimeout(() => editInputRef.current?.focus(), 0);
-  };
-
-  const deleteThread = async (thread: ChatThread) => {
-    try {
-      await api.delete(`/chat/threads/${thread.id}`);
-      setThreads(prev => prev.filter(t => t.id !== thread.id));
-      setQueue(prev => prev.filter(q => q.threadId !== thread.id));
-      if (activeThread === thread.id) {
-        setActiveThread(null);
-        setMessages([]);
-      }
-      setDeleteTarget(null);
-      toast('success', 'Chat deleted');
-    } catch (err) { toast('error', err instanceof Error ? err.message : 'Failed to delete thread'); }
-  };
-
-  const compactThread = async () => {
-    if (!activeThread) return;
-    setCompacting(true);
-    setShowCompactConfirm(false);
-    try {
-      await api.post(`/chat/threads/${activeThread}/compact`);
-      await loadMessages(activeThread);
-      await loadStats(activeThread);
-      toast('success', 'Chat compacted');
-    } catch (err) {
-      toast('error', err instanceof Error ? err.message : 'Compaction failed');
-    } finally {
-      setCompacting(false);
-    }
-  };
-
   const stopThread = async () => {
     if (!activeThread) return;
     try {
@@ -1181,13 +929,6 @@ export function Chat() {
     } catch (e) { console.warn('stopThread failed:', e); }
   };
 
-  const filteredThreads = threads.filter(t =>
-    t?.title?.toLowerCase().includes(search.toLowerCase()) &&
-    (threadTab === 'pinned' ? !!t.pinned : !t.pinned)
-  );
-  const totalPages = Math.max(1, Math.ceil(filteredThreads.length / THREADS_PER_PAGE));
-  const clampedPage = Math.min(threadPage, totalPages);
-  const pagedThreads = filteredThreads.slice((clampedPage - 1) * THREADS_PER_PAGE, clampedPage * THREADS_PER_PAGE);
   const activeRole = roles.find(r => r.slug === agent);
   // Who is currently working. activeAgentSlug only arrives once the status
   // recovery request lands, which is a few seconds after re-opening an
@@ -1205,183 +946,28 @@ export function Chat() {
     (activeAgentSlug ? resolveMessageRole(roles, activeAgentSlug) : null) ??
     (lastAssistantSlug ? resolveMessageRole(roles, lastAssistantSlug) : null) ??
     activeRole;
-  // Every engine is a local CLI: no per-token cost, 1M context window.
-  const ctxLimit = CLI_CONTEXT_LIMIT;
-  const ctxUsed = threadStats?.context_used_tokens ?? 0;
-  const ctxPct = ctxLimit > 0 ? ctxUsed / ctxLimit : 0;
-  const hasMessages = (threadStats?.message_count ?? 0) > 0;
-  const activeThreadTitle = threads.find(t => t.id === activeThread)?.title;
-  // With the chat collapsed, the next open pane takes its space.
-  const growPane = !chatCollapsed ? null
-    : threadRoot ? 'thread'
-    : activeThread && showRightPanel && !rightPanelCollapsed ? 'panel'
-    : !threadsCollapsed ? 'list' : null;
+  const pastChat = !inRoom ? threads.find(t => t.id === activeThread) : undefined;
 
   return (
     <div className="flex flex-col h-full">
-      <Header title="Chats"
+      <Header
+        title={inRoom || !activeThread ? 'Team' : (pastChat?.title || 'Chat')}
         actions={
           <>
-            {/* Desktop panes collapse from their own chevrons (and the view
-                menu); the chat's lives here so it never covers a message.
-                The drawer buttons after it are mobile-only. */}
-            {!chatCollapsed && <CollapseButton label="Chat" side="left" onCollapse={() => setViewToggle('chat', false)} />}
-            <button onClick={() => setShowThreads(!showThreads)} className="md:hidden p-2 rounded-lg text-text-2 hover:bg-surface-2 transition-colors cursor-pointer" aria-label={showThreads ? 'Hide chat threads' : 'Show chat threads'}>
-              {showThreads ? <PanelLeftClose className="w-5 h-5" aria-hidden="true" /> : <PanelLeftOpen className="w-5 h-5" aria-hidden="true" />}
-            </button>
-            {activeThread && (
-              <button onClick={() => setShowRightPanel(!showRightPanel)} className="md:hidden p-2 rounded-lg text-text-2 hover:bg-surface-2 transition-colors cursor-pointer" aria-label={showRightPanel ? 'Hide panel' : 'Show panel'}>
-                {showRightPanel ? <PanelRightClose className="w-5 h-5" aria-hidden="true" /> : <PanelRightOpen className="w-5 h-5" aria-hidden="true" />}
-              </button>
-            )}
+            <TeamAvatars roles={userRoles} activeSlug={activeAgentSlug} onMention={mentionRole} />
+            <PastChats threads={threads} activeId={activeThread} onOpen={(id) => chatNavigate(`/chat/${id}`)} />
           </>
         }
       />
       <div ref={chatRowRef} className="flex flex-1 overflow-hidden relative">
-        {threadsCollapsed && (
-          <CollapsedRail label="Chats" side="left" onExpand={() => setViewToggle('chatList', true)} className="hidden md:flex border-r border-border-0" />
-        )}
-        <div className={`${showThreads ? 'translate-x-0' : '-translate-x-full md:translate-x-0'} ${threadsCollapsed ? 'md:hidden' : growPane === 'list' ? 'md:flex-1 md:max-w-none' : 'md:w-72'} absolute md:relative z-30 w-[85vw] max-w-72 h-full flex flex-col overflow-hidden border-r border-border-0 bg-surface-1 transition-all duration-200`}>
-          <div className="p-3 space-y-2">
-            <div className="flex items-center gap-1.5">
-              <Button onClick={createThread} icon={<Plus className="w-4 h-4" />} className="flex-1" size="sm">New chat</Button>
-              <CollapseButton label="Chats" side="left" onCollapse={() => setViewToggle('chatList', false)} />
-            </div>
-            <SearchBar value={search} onChange={(v) => { setSearch(v); setThreadPage(1); }} placeholder="Search chats..." />
-            <div className="flex items-center gap-1 rounded-lg bg-surface-2 p-0.5" role="tablist">
-              {([['all', 'All Chats'], ['pinned', 'Pinned']] as const).map(([key, label]) => (
-                <button
-                  key={key}
-                  role="tab"
-                  aria-selected={threadTab === key}
-                  onClick={() => { setThreadTab(key); setThreadPage(1); }}
-                  className={`flex-1 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                    threadTab === key ? 'bg-surface-0 text-text-0 shadow-sm' : 'text-text-3 hover:text-text-1'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-0.5">
-            {pagedThreads.length === 0 ? (
-              <div className="text-center py-8 text-sm text-text-2">{search ? 'No chats match' : threadTab === 'pinned' ? 'No pinned chats' : 'No chats yet'}</div>
-            ) : pagedThreads.map(thread => (
-              <div key={thread.id} aria-current={activeThread === thread.id ? 'true' : undefined} className={`group relative rounded-lg transition-colors ${activeThread === thread.id ? 'bg-accent-muted text-accent-text' : unreadThreadIds.has(thread.id) && !activeThreadIds.has(thread.id) ? 'bg-accent-primary/5 text-text-0 hover:bg-accent-primary/10' : 'text-text-1 hover:bg-surface-2'}`}>
-                {editingThread === thread.id ? (
-                  <div className="flex items-center gap-1 px-2 py-2">
-                    <input
-                      ref={editInputRef}
-                      value={editTitle}
-                      onChange={e => setEditTitle(e.target.value)}
-                      onKeyDown={e => {
-                        if (e.key === 'Enter') renameThread(thread.id, editTitle);
-                        if (e.key === 'Escape') setEditingThread(null);
-                      }}
-                      className="flex-1 min-w-0 px-2 py-1 rounded text-sm bg-surface-2 border border-border-1 text-text-0 focus:outline-none focus:ring-1 focus:ring-accent-primary"
-                    />
-                    <button onClick={() => renameThread(thread.id, editTitle)} className="p-1 rounded text-emerald-400 hover:bg-emerald-500/10 cursor-pointer" aria-label="Confirm rename"><Check className="w-3.5 h-3.5" aria-hidden="true" /></button>
-                    <button onClick={() => setEditingThread(null)} className="p-1 rounded text-text-3 hover:bg-surface-3 cursor-pointer" aria-label="Cancel rename"><X className="w-3.5 h-3.5" aria-hidden="true" /></button>
-                  </div>
-                ) : (
-                  <>
-                    <button onClick={() => { setActiveThread(thread.id); setShowThreads(false); }}
-                      className="w-full text-left px-3 py-2.5 cursor-pointer pr-16">
-                      <div className="flex items-center gap-2">
-                        {activeThreadIds.has(thread.id) ? (
-                          <Loader2 className="w-4 h-4 flex-shrink-0 text-accent-primary animate-spin" />
-                        ) : unreadThreadIds.has(thread.id) && activeThread !== thread.id ? (
-                          <span className="w-2 h-2 flex-shrink-0 rounded-full bg-accent-primary" />
-                        ) : null}
-                        <span className="text-sm font-medium truncate">{thread.title}</span>
-                      </div>
-                      <p className="text-xs text-text-3 mt-0.5">
-                        {activeThreadIds.has(thread.id)
-                          ? <span className="text-accent-primary">Working...</span>
-                          : unreadThreadIds.has(thread.id) && activeThread !== thread.id
-                          ? <span className="text-accent-primary/70">New messages</span>
-                          : timeAgo(thread.updated_at)
-                        }
-                      </p>
-                    </button>
-                    <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-all">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); startEditing(thread); }}
-                        className="p-1.5 rounded-md text-text-3 hover:text-text-1 hover:bg-surface-3 cursor-pointer focus:opacity-100"
-                        aria-label="Rename thread"
-                      >
-                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); if (thread.pinned) { unpinThread(thread); } else { setPinTarget(thread); } }}
-                        className={`p-1.5 rounded-md cursor-pointer focus:opacity-100 ${thread.pinned ? 'text-accent-primary hover:bg-accent-muted' : 'text-text-3 hover:text-text-1 hover:bg-surface-3'}`}
-                        aria-label={thread.pinned ? 'Unpin chat' : 'Pin chat'}
-                        title={thread.pinned ? 'Unpin — makes this chat editable again' : 'Pin — archive this chat with a summary'}
-                      >
-                        <Pin className={`w-3.5 h-3.5 ${thread.pinned ? 'fill-current' : ''}`} aria-hidden="true" />
-                      </button>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); setDeleteTarget(thread); }}
-                        className="p-1.5 rounded-md text-text-3 hover:text-red-400 hover:bg-red-500/10 cursor-pointer focus:opacity-100"
-                        aria-label="Delete thread"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-          {totalPages > 1 && <div className="flex items-center justify-between px-4 py-2 border-t border-border-0">
-            <button
-              onClick={() => setThreadPage(p => Math.max(1, p - 1))}
-              disabled={clampedPage <= 1}
-              className="p-1 rounded-md text-text-3 hover:text-text-1 hover:bg-surface-2 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-              aria-label="Previous page"
-            >
-              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-            </button>
-            <span className="text-[11px] text-text-3 tabular-nums">
-              {clampedPage} / {totalPages}
-            </span>
-            <button
-              onClick={() => setThreadPage(p => Math.min(totalPages, p + 1))}
-              disabled={clampedPage >= totalPages}
-              className="p-1 rounded-md text-text-3 hover:text-text-1 hover:bg-surface-2 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-              aria-label="Next page"
-            >
-              <ChevronRight className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </div>}
-        </div>
-        {showThreads && <div className="md:hidden fixed inset-0 bg-black/40 z-20" onClick={() => setShowThreads(false)} />}
-        {chatCollapsed && (
-          <CollapsedRail label={activeThreadTitle || 'Chat'} side="left" onExpand={() => setViewToggle('chat', true)} className="hidden md:flex border-r border-border-0" />
-        )}
-        <div className={`flex-1 min-w-0 flex flex-col overflow-hidden relative ${chatCollapsed ? 'md:hidden' : ''}`}>
+        <div className="flex-1 min-w-0 flex flex-col overflow-hidden relative">
           {activeThread ? (
             <>
-              {threadStats && ctxLimit > 0 && ctxPct >= 0.8 && (
-                <div className={`flex items-center gap-2 px-3 md:px-4 py-2 border-b text-xs ${
-                  ctxPct >= 1
-                    ? 'bg-red-500/10 border-red-500/30 text-red-400'
-                    : 'bg-amber-500/10 border-amber-500/30 text-amber-400'
-                }`}>
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {ctxPct >= 1
-                      ? 'Context window is full. The AI may stop responding. Compact this chat to continue.'
-                      : 'Context window is nearly full. Consider compacting this chat to free up space.'}
-                  </span>
-                  <button
-                    onClick={() => setShowCompactConfirm(true)}
-                    disabled={compacting}
-                    className="ml-auto shrink-0 px-2 py-0.5 rounded text-[10px] font-semibold bg-current/10 hover:bg-current/20 transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {compacting ? 'Compacting...' : 'Compact now'}
-                  </button>
+              {!inRoom && (
+                <div className="flex items-center gap-3 border-b border-border-0 bg-surface-1/90 px-4 py-2">
+                  <History className="h-4 w-4 flex-shrink-0 text-text-2" aria-hidden="true" />
+                  <p className="min-w-0 flex-1 truncate text-sm text-text-1">This chat is outside the team room.</p>
+                  <Button size="sm" variant="secondary" onClick={() => chatNavigate('/chat')}>Back to the team</Button>
                 </div>
               )}
               <div
@@ -1394,7 +980,22 @@ export function Chat() {
                 className="flex-1 min-h-0 overflow-y-auto p-4"
               >
                 <div className="max-w-[960px] mx-auto space-y-4">
-                {messages.length === 0 && !isStreaming && !thinking && (
+                {hasEarlier && (
+                  <div className="flex justify-center pb-2">
+                    <button
+                      type="button"
+                      onClick={loadEarlier}
+                      disabled={loadingEarlier}
+                      className="op-edge-pill inline-flex h-9 items-center gap-2 rounded-full px-4 text-sm font-medium text-text-1 cursor-pointer disabled:opacity-60"
+                    >
+                      {loadingEarlier
+                        ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        : <ArrowUp className="h-4 w-4" aria-hidden="true" />}
+                      Show earlier messages
+                    </button>
+                  </div>
+                )}
+                {loadedThread === activeThread && messages.length === 0 && !hasEarlier && !isStreaming && !thinking && (
                   <div className="flex flex-col items-center justify-center min-h-[calc(100vh-320px)] text-center">
                     <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-accent-primary/20 to-accent-primary/5 flex items-center justify-center mb-5 ring-1 ring-accent-primary/20">
                       <MessageSquare className="w-7 h-7 text-accent-primary" />
@@ -1446,68 +1047,7 @@ export function Chat() {
                     )}
                   </div>
                 )}
-                {activePin?.pinned && (() => {
-                  const pinnedThread = threads.find(t => t.id === activeThread);
-                  return (
-                  <div className="mb-6">
-                    <div className="rounded-2xl border-2 border-accent-primary bg-surface-0/95 overflow-hidden">
-                      <div className="flex items-center gap-2 px-4 py-2 border-b-2 border-accent-primary/40 bg-black/30">
-                        <Pin className="w-3.5 h-3.5 text-accent-primary fill-current flex-shrink-0" aria-hidden="true" />
-                        <span className="text-xs font-semibold text-accent-primary">Pinned chat</span>
-                        <span className="text-[10px] text-text-3 ml-auto">Read-only archive</span>
-                      </div>
-                      <div className="px-6 py-6 md:px-8 md:py-7 text-base font-medium text-text-1">
-                        {/* Masthead. A pinned chat is a finished document rather
-                            than a live thread, so it opens like one: title,
-                            then who wrote it and when, then a rule. */}
-                        <header className="prose-measure mb-7 pb-5 border-b border-border-1">
-                          <h1 className="text-2xl md:text-3xl font-bold text-text-0 leading-tight tracking-tight">
-                            {pinnedThread?.title || 'Untitled conversation'}
-                          </h1>
-                          <p className="mt-2.5 text-xs tracking-[0.14em] text-text-2">
-                            {pinnedThread?.agent ? `By ${pinnedThread.agent}` : 'Archived conversation'}
-                            {activePin.pinned_at && (
-                              <>
-                                <span className="mx-2 text-text-3/50">·</span>
-                                {new Date(activePin.pinned_at).toLocaleDateString(undefined, {
-                                  year: 'numeric',
-                                  month: 'long',
-                                  day: 'numeric',
-                                })}
-                              </>
-                            )}
-                            {pinnedThread?.message_count ? (
-                              <>
-                                <span className="mx-2 text-text-3/50">·</span>
-                                {pinnedThread.message_count} messages
-                              </>
-                            ) : null}
-                          </p>
-                        </header>
-                        {activePin.pin_summary ? (
-                          <div className="prose-chat prose-measure">
-                            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownLinkComponents}>{activePin.pin_summary}</ReactMarkdown>
-                          </div>
-                        ) : (
-                          <p className="text-sm text-text-3">
-                            No summary was generated for this chat. The full conversation is below.
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => setTranscriptOpen(o => !o)}
-                      aria-expanded={transcriptOpen}
-                      className="mt-3 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-text-2 hover:text-text-1 hover:bg-surface-2 transition-colors cursor-pointer"
-                    >
-                      <ChevronDown className={`w-3.5 h-3.5 transition-transform ${transcriptOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
-                      {transcriptOpen ? 'Hide full conversation' : `Show full conversation (${messages.length} messages)`}
-                    </button>
-                  </div>
-                  );
-                })()}
-                {(!activePin?.pinned || transcriptOpen) &&
-                  messages.map(msg => (
+                {messages.map(msg => (
                     <MessageBubble
                       key={msg.id}
                       message={msg}
@@ -1580,26 +1120,6 @@ export function Chat() {
                 <div ref={messagesEndRef} />
                 </div>
               </div>
-              {activePin?.pinned ? (
-                <div ref={composerAreaRef} className="relative z-10 shrink-0 p-4 border-t border-white/[0.06] bg-black/40 backdrop-blur-xl">
-                  <div className="max-w-[960px] mx-auto flex items-center gap-3">
-                    <Pin className="w-4 h-4 text-accent-primary fill-current flex-shrink-0" aria-hidden="true" />
-                    <p className="flex-1 text-sm text-text-2">
-                      This chat is pinned and read-only.
-                    </p>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => {
-                        const t = threads.find(x => x.id === activeThread);
-                        if (t) unpinThread(t);
-                      }}
-                    >
-                      Unpin to continue
-                    </Button>
-                  </div>
-                </div>
-              ) : (
               <div ref={composerAreaRef} className="relative z-10 shrink-0 bg-gradient-to-t from-black/60 via-black/35 to-transparent px-3 pb-3 pt-6 md:px-4 md:pb-4">
                 <div className="max-w-[840px] mx-auto relative">
                   {/* Mention @ autocomplete dropdown */}
@@ -1689,13 +1209,6 @@ export function Chat() {
                         <Paperclip className="h-4 w-4" aria-hidden="true" />
                         Drop to attach
                       </span>
-                    </div>
-                  )}
-
-                  {/* Context sits on the top border, out of the way of typing. */}
-                  {hasMessages && (
-                    <div className="absolute -top-[14px] right-3.5 z-20">
-                      <ContextRing used={ctxUsed} limit={ctxLimit} compacting={compacting} onCompact={() => setShowCompactConfirm(true)} />
                     </div>
                   )}
 
@@ -1850,14 +1363,11 @@ export function Chat() {
                   </div>
                 </div>
               </div>
-              )}
             </>
           ) : (
-            <div className="flex-1 flex flex-col items-center justify-center text-center p-4 md:p-8">
-              <div className="w-16 h-16 rounded-2xl bg-surface-2 flex items-center justify-center mb-4"><MessageSquare className="w-8 h-8 text-text-3" /></div>
-              <h2 className="text-lg font-semibold text-text-0 mb-1 text-balance">{threads.length ? 'Pick up a chat' : 'Start your first chat'}</h2>
-              <p className="text-sm text-text-2 mb-5 max-w-xs text-balance">{threads.length ? 'Choose one from the list, or start a new one.' : 'Ask Chief anything. It answers or hands the work to the team.'}</p>
-              <Button onClick={createThread} icon={<Plus className="w-4 h-4" />}>New chat</Button>
+            <div className="flex flex-1 items-center justify-center" role="status">
+              <Loader2 className="h-6 w-6 animate-spin text-accent-primary" aria-hidden="true" />
+              <span className="sr-only">Opening the team room</span>
             </div>
           )}
         </div>
@@ -1884,213 +1394,13 @@ export function Chat() {
               roles={roles}
               userAvatarPath={user?.avatar_path}
               width={threadPanelWidth}
-              fill={growPane === 'thread'}
               onClose={closeMessageThread}
               onError={handleMessageThreadError}
               onReplyCountChange={handleThreadReplyCountChange}
             />
           </>
         )}
-        {activeThread && showRightPanel && !threadRoot && (
-          <>
-            {!rightPanelCollapsed && <div className="md:hidden fixed inset-0 bg-black/40 z-20" onClick={() => setShowRightPanel(false)} />}
-            <div className={`absolute md:relative right-0 z-30 h-full flex flex-col border-l border-border-0 bg-surface-1 transition-all duration-200 ${
-              rightPanelCollapsed ? 'w-10' : growPane === 'panel' ? 'w-[85vw] max-w-72 md:flex-1 md:max-w-none' : 'w-[85vw] max-w-72 md:w-56'
-            }`}>
-              {rightPanelCollapsed ? (
-                <CollapsedRail label="Panel" side="right" onExpand={() => setRightPanelCollapsed(false)} className="flex-1" />
-              ) : (
-                <>
-                  <div className="p-2 border-b border-border-0 flex items-center justify-between">
-                    <span className="text-xs font-semibold text-text-2">Chat panel</span>
-                    <div className="flex items-center gap-1">
-                      <CollapseButton label="Panel" side="right" onCollapse={() => setRightPanelCollapsed(true)} className="p-1" />
-                      <button onClick={() => setShowRightPanel(false)} className="md:hidden p-1 rounded text-text-3 hover:text-text-1 hover:bg-surface-2 transition-colors cursor-pointer">
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex-1 overflow-y-auto">
-                    {/* Agents in Chat */}
-                    <div className="border-b border-border-0">
-                      <button
-                        onClick={() => setSectionAgents(p => !p)}
-                        className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-surface-2 transition-colors cursor-pointer"
-                      >
-                        {sectionAgents ? <ChevronDown className="w-3 h-3 text-text-3" /> : <ChevronRight className="w-3 h-3 text-text-3" />}
-                        <Users className="w-3.5 h-3.5 text-text-3" />
-                        <span className="text-xs font-semibold text-text-2 flex-1">Agents in chat</span>
-                        {members.length > 0 && <span className="text-[10px] text-text-3">{members.length}</span>}
-                      </button>
-                      {sectionAgents && (
-                        <div className="px-2 pb-2 space-y-0.5">
-                          {members.length === 0 ? (
-                            <p className="text-[11px] text-text-3 px-2 py-1">No agents yet</p>
-                          ) : members.map(m => (
-                            <div key={m.agent_role_slug} className="group flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-surface-2 transition-colors">
-                              <button
-                                onClick={() => chatNavigate(`/agents/${m.agent_role_slug}`)}
-                                className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer text-left"
-                                title={`Edit ${m.name}`}
-                              >
-                                <div className="relative flex-shrink-0">
-                                  {m.avatar_path ? (
-                                    <img src={m.avatar_path} alt={m.name} className="w-6 h-6 rounded-md object-cover ring-1 ring-border-1" />
-                                  ) : (
-                                    <div className="w-6 h-6 rounded-md bg-surface-3 flex items-center justify-center ring-1 ring-border-1">
-                                      <Bot className="w-3 h-3 text-text-3" />
-                                    </div>
-                                  )}
-                                  {activeAgentSlug === m.agent_role_slug && (
-                                    <div className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-surface-1" />
-                                  )}
-                                </div>
-                                <p className="text-[11px] font-medium text-text-1 truncate flex-1">{m.name}</p>
-                              </button>
-                              <button
-                                onClick={() => removeMember(m.agent_role_slug)}
-                                className="p-0.5 rounded text-text-3 hover:text-red-400 hover:bg-red-500/10 opacity-0 group-hover:opacity-100 transition-all cursor-pointer"
-                                title="Remove from chat"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Todo Lists */}
-                    <div>
-                      <button
-                        onClick={() => { setSectionTodos(p => !p); if (!sectionTodos && todoLists.length === 0) loadTodoLists(); }}
-                        className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-surface-2 transition-colors cursor-pointer"
-                      >
-                        {sectionTodos ? <ChevronDown className="w-3 h-3 text-text-3" /> : <ChevronRight className="w-3 h-3 text-text-3" />}
-                        <ListTodo className="w-3.5 h-3.5 text-text-3" />
-                        <span className="text-xs font-semibold text-text-2 flex-1">Tasks</span>
-                        {todoLists.length > 0 && <span className="text-[10px] text-text-3">{todoLists.length}</span>}
-                      </button>
-                      {sectionTodos && (
-                        <div className="px-2 pb-2 space-y-0.5">
-                          {todoLists.length === 0 ? (
-                            <p className="text-[11px] text-text-3 px-2 py-1">No tasks</p>
-                          ) : todoLists.map(list => (
-                            <div key={list.id}>
-                              <button
-                                onClick={() => {
-                                  const expanding = todoExpandedList !== list.id;
-                                  setTodoExpandedList(expanding ? list.id : null);
-                                  if (expanding && !todoItems[list.id]) loadTodoItems(list.id);
-                                }}
-                                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-left hover:bg-surface-2 transition-colors cursor-pointer"
-                              >
-                                {list.color && <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: list.color }} />}
-                                <span className="text-[11px] text-text-1 truncate flex-1">{list.name}</span>
-                                <span className="text-[10px] text-text-3 tabular-nums">{list.completed_items ?? 0}/{list.total_items ?? 0}</span>
-                                {todoExpandedList === list.id ? <ChevronUp className="w-3 h-3 text-text-3" /> : <ChevronDown className="w-3 h-3 text-text-3" />}
-                              </button>
-                              {todoExpandedList === list.id && todoItems[list.id] && (
-                                <div className="ml-2 pl-2 border-l border-border-0 space-y-0.5 py-1">
-                                  {todoItems[list.id].length === 0 ? (
-                                    <p className="text-[10px] text-text-3 py-0.5 px-1">No items</p>
-                                  ) : todoItems[list.id].map(item => (
-                                    <button
-                                      key={item.id}
-                                      onClick={() => toggleTodoItem(list.id, item.id)}
-                                      className="w-full flex items-start gap-1.5 px-1 py-0.5 rounded text-left hover:bg-surface-2 transition-colors cursor-pointer group/todo"
-                                    >
-                                      {item.completed ? (
-                                        <CircleCheck className="w-3.5 h-3.5 text-accent-primary flex-shrink-0 mt-px" />
-                                      ) : item.in_progress ? (
-                                        // Underway — visibly different from an
-                                        // untouched item, because that is the
-                                        // difference that decides what gets
-                                        // picked up next.
-                                        <CircleDot className="w-3.5 h-3.5 text-accent-primary flex-shrink-0 mt-px" />
-                                      ) : (
-                                        <div className="w-3.5 h-3.5 rounded-full border border-border-1 flex-shrink-0 mt-px group-hover/todo:border-accent-primary transition-colors" />
-                                      )}
-                                      <span className={`text-[11px] leading-tight ${item.completed ? 'text-text-3 line-through' : 'text-text-1'}`}>
-                                        {item.title}
-                                      </span>
-                                      {item.last_actor_agent_slug && item.last_actor_avatar && (
-                                        <img
-                                          src={item.last_actor_avatar}
-                                          alt={item.last_actor_agent_name || ''}
-                                          className="w-3.5 h-3.5 rounded-full flex-shrink-0 ml-auto mt-px"
-                                          title={`${item.last_actor_agent_name}: ${item.last_actor_note}`}
-                                        />
-                                      )}
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          </>
-        )}
       </div>
-
-      <Modal open={!!pinTarget} onClose={() => !pinning && setPinTarget(null)} title="Pin this chat?" size="sm">
-        <div className="space-y-4">
-          <p className="text-sm text-text-2">
-            Pinning turns <span className="font-medium text-text-1">"{pinTarget?.title}"</span> into a saved reference.
-          </p>
-          <ul className="space-y-2 text-sm text-text-2">
-            <li className="flex gap-2">
-              <Pin className="w-4 h-4 text-accent-primary flex-shrink-0 mt-0.5" aria-hidden="true" />
-              <span>It moves to the <span className="text-text-1 font-medium">Pinned</span> tab.</span>
-            </li>
-            <li className="flex gap-2">
-              <Sparkles className="w-4 h-4 text-accent-primary flex-shrink-0 mt-0.5" aria-hidden="true" />
-              <span>The AI writes a detailed summary so you can catch up without re-reading everything.</span>
-            </li>
-            <li className="flex gap-2">
-              <CircleCheck className="w-4 h-4 text-accent-primary flex-shrink-0 mt-0.5" aria-hidden="true" />
-              <span>The chat becomes <span className="text-text-1 font-medium">read-only</span> — nothing is deleted, and the full conversation stays available behind a toggle.</span>
-            </li>
-          </ul>
-          <p className="text-xs text-text-3">You can unpin at any time to carry on the conversation.</p>
-          <div className="flex justify-end gap-2 pt-1">
-            <Button variant="secondary" size="sm" onClick={() => setPinTarget(null)} disabled={pinning}>Cancel</Button>
-            <Button size="sm" onClick={() => pinTarget && pinThread(pinTarget)} loading={pinning}>
-              {pinning ? 'Summarising…' : 'Pin chat'}
-            </Button>
-          </div>
-        </div>
-      </Modal>
-
-      <Modal open={!!deleteTarget} onClose={() => setDeleteTarget(null)} title="Delete chat" size="sm">
-        <div className="space-y-4">
-          <p className="text-sm text-text-2">
-            Are you sure you want to delete <span className="font-medium text-text-1">"{deleteTarget?.title}"</span>? All messages in this chat will be permanently removed.
-          </p>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setDeleteTarget(null)}>Cancel</Button>
-            <Button variant="danger" size="sm" onClick={() => deleteTarget && deleteThread(deleteTarget)}>Delete</Button>
-          </div>
-        </div>
-      </Modal>
-
-      <Modal open={showCompactConfirm} onClose={() => setShowCompactConfirm(false)} title="Compact chat" size="sm">
-        <div className="space-y-4">
-          <p className="text-sm text-text-2">
-            This will summarize all messages into a single compact summary. This cannot be undone.
-          </p>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setShowCompactConfirm(false)}>Cancel</Button>
-            <Button size="sm" onClick={compactThread}>Compact</Button>
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 }

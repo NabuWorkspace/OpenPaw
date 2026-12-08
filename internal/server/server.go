@@ -208,6 +208,7 @@ func (s *Server) setupRoutes(dataDir string, providers *llm.ProviderRouter, mcpR
 			// Chat
 			r.Route("/chat", func(r chi.Router) {
 				r.Get("/active", chatHandler.ActiveThreads)
+				r.Get("/room", chatHandler.GetRoom)
 				r.Get("/threads", chatHandler.ListThreads)
 				r.Get("/threads/active", chatHandler.ActiveThreadIds)
 				r.Post("/threads", chatHandler.CreateThread)

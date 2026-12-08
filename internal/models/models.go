@@ -139,6 +139,7 @@ type ChatThread struct {
 	RootMessageID  string    `json:"root_message_id,omitempty"`
 	TotalCostUSD   float64   `json:"total_cost_usd"`
 	Pinned         bool      `json:"pinned"`
+	IsRoom         bool      `json:"is_room"`
 	PinSummary     string    `json:"pin_summary,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`

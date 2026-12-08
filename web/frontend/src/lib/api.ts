@@ -104,4 +104,4 @@ export const api = {
 
 // Re-export types and helpers for backwards compatibility
 export * from './types';
-export { contextApi, agentFiles, threadMembers, notificationsApi } from './api-helpers';
+export { contextApi, agentFiles, notificationsApi } from './api-helpers';

@@ -5,7 +5,7 @@ import { APP_NAV_ITEMS } from '../lib/app-navigation';
 import { useReportsToBuild } from '../hooks/useReportsToBuild';
 
 const primaryItems = [
-  { ...APP_NAV_ITEMS.find((item) => item.id === 'chat')!, label: 'Chat' },
+  { ...APP_NAV_ITEMS.find((item) => item.id === 'chat')!, label: 'Team' },
   { ...APP_NAV_ITEMS.find((item) => item.id === 'inbox')!, label: 'Inbox' },
   { ...APP_NAV_ITEMS.find((item) => item.id === 'tasks')!, label: 'Tasks' },
 ];

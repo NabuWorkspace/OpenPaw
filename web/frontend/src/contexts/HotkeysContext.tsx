@@ -67,7 +67,6 @@ export function HotkeysProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const runNewChat = useCallback(() => {
-    sessionStorage.setItem('openpaw_new_chat_requested', 'true');
     navigate('/chat');
     window.dispatchEvent(new Event('openpaw:new-chat'));
   }, [navigate]);

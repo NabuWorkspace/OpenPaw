@@ -39,12 +39,10 @@ test.describe('Mobile responsiveness', () => {
 
     await expect(page.locator('body')).toBeVisible();
 
-    // The first matching button lives in the off-canvas thread drawer. Use the
-    // empty-state action that is actually in the mobile viewport.
-    const newBtn = page.getByRole('button', { name: /new chat/i }).last();
-    await expect(newBtn).toBeInViewport();
-    await newBtn.click();
-    await expect(page.locator('textarea[placeholder*="Ask anything"]')).toBeVisible({ timeout: 5_000 });
+    const input = page.locator('textarea[placeholder*="Ask anything"]');
+    await expect(input).toBeInViewport({ timeout: 10_000 });
+    await input.fill('Hello from a phone');
+    await expect(input).toHaveValue('Hello from a phone');
   });
 
   test('bottom nav is visible on mobile', async ({ page }) => {

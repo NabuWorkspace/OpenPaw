@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +41,7 @@ type ChatHandler struct {
 	dataDir          string
 	threadCancels    sync.Map // map[threadID]context.CancelFunc
 	compactingGuard  sync.Map // map[threadID]bool — prevents double-compaction
+	digestGuard      sync.Map // map[threadID]bool — one room digest fold at a time
 	multiAgentActive sync.Map // map[threadID]bool — suppresses per-agent agent_completed during multi-agent sequences
 	roleCache        struct {
 		sync.RWMutex
@@ -90,10 +93,10 @@ func (h *ChatHandler) ListThreads(w http.ResponseWriter, r *http.Request) {
 	args = append(args, limit, offset)
 
 	rows, err := h.db.Query(
-		`SELECT t.id, t.title, COALESCE(c.cost, 0), t.pinned, t.created_at, t.updated_at
+		`SELECT t.id, t.title, COALESCE(c.cost, 0), t.pinned, t.is_room, t.created_at, t.updated_at
 		 FROM chat_threads t
 		 LEFT JOIN (SELECT thread_id, SUM(cost_usd) AS cost FROM chat_messages GROUP BY thread_id) c ON c.thread_id = t.id
-		 WHERE t.workspace_id = ? AND COALESCE(t.parent_thread_id, '') = ''`+pinnedFilter+`
+		 WHERE t.workspace_id = ? AND COALESCE(t.parent_thread_id, '') = '' AND t.is_room = 0`+pinnedFilter+`
 		 ORDER BY t.updated_at DESC LIMIT ? OFFSET ?`,
 		args...,
 	)
@@ -106,7 +109,7 @@ func (h *ChatHandler) ListThreads(w http.ResponseWriter, r *http.Request) {
 	threads := []models.ChatThread{}
 	for rows.Next() {
 		var t models.ChatThread
-		if err := rows.Scan(&t.ID, &t.Title, &t.TotalCostUSD, &t.Pinned, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Title, &t.TotalCostUSD, &t.Pinned, &t.IsRoom, &t.CreatedAt, &t.UpdatedAt); err != nil {
 			logger.Error("Failed to scan chat thread: %v", err)
 			writeError(w, http.StatusInternalServerError, "failed to scan thread")
 			return
@@ -238,6 +241,10 @@ func archiveThreadCosts(db *database.DB, threadID string) {
 
 func (h *ChatHandler) DeleteThread(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	if h.threadIsRoom(id) {
+		writeError(w, http.StatusBadRequest, "the team room can't be deleted")
+		return
+	}
 
 	// Focused child threads are hidden from the main chat list but still own
 	// messages, provider sessions, members, and spend. Delete them alongside
@@ -439,6 +446,30 @@ func (h *ChatHandler) GetMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// ?limit=N[&before=<messageID>] pages back: the newest N messages strictly
+	// older than the cursor, still returned oldest first. Without either param
+	// the whole thread comes back as before.
+	where := "m.thread_id = ?"
+	args := []interface{}{threadID}
+	order := "ORDER BY m.created_at ASC"
+	q := r.URL.Query()
+	paged := q.Get("limit") != "" || q.Get("before") != ""
+	if paged {
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		if limit <= 0 {
+			limit = 50
+		}
+		if limit > 200 {
+			limit = 200
+		}
+		if before := q.Get("before"); before != "" {
+			where += " AND (m.created_at, m.id) < (SELECT created_at, id FROM chat_messages WHERE id = ? AND thread_id = ?)"
+			args = append(args, before, threadID)
+		}
+		order = "ORDER BY m.created_at DESC, m.id DESC LIMIT ?"
+		args = append(args, limit)
+	}
+
 	rows, err := h.db.Query(
 		`SELECT m.id, m.thread_id, m.role, m.content, m.agent_role_slug,
 		        m.cost_usd, m.input_tokens, m.output_tokens, m.widget_data,
@@ -454,9 +485,9 @@ func (h *ChatHandler) GetMessages(w http.ResponseWriter, r *http.Request) {
 		            WHERE child.root_message_id = m.id
 		        ), 0)
 		 FROM chat_messages m
-		 WHERE m.thread_id = ?
-		 ORDER BY m.created_at ASC`,
-		threadID,
+		 WHERE `+where+`
+		 `+order,
+		args...,
 	)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list messages")
@@ -483,6 +514,9 @@ func (h *ChatHandler) GetMessages(w http.ResponseWriter, r *http.Request) {
 		}
 		messages = append(messages, m)
 		messageIDs = append(messageIDs, m.ID)
+	}
+	if paged {
+		slices.Reverse(messages)
 	}
 
 	// Batch-load reactions for all messages
@@ -900,6 +934,11 @@ func (h *ChatHandler) CompactThread(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "thread not found")
 		return
 	}
+	// The room never loses messages; its digest folds forward instead.
+	if h.threadIsRoom(threadID) {
+		writeError(w, http.StatusBadRequest, "the team room is never compacted")
+		return
+	}
 
 	if err := h.compactThreadInternal(r.Context(), threadID); err != nil {
 		writeError(w, http.StatusInternalServerError, "compaction failed: "+err.Error())
@@ -1187,7 +1226,7 @@ func compactionNeeded(contextUsed, contextLimit, thresholdPercent int) bool {
 
 // shouldAutoCompact checks whether auto-compaction should trigger for the given thread.
 func (h *ChatHandler) shouldAutoCompact(threadID string) bool {
-	if h.agentManager == nil || !h.agentManager.AutoCompactEnabled {
+	if h.agentManager == nil || !h.agentManager.AutoCompactEnabled || h.threadIsRoom(threadID) {
 		return false
 	}
 	// Below the retain floor there is nothing compaction could remove, so

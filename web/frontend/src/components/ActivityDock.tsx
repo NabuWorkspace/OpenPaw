@@ -16,9 +16,8 @@
  *
  * Corner. Bottom-right by default, bottom-left on request, because the right
  * edge is where chat composers and reply panels tend to be. On a desktop the
- * left position clears the sidebar, whose width depends on whether it is
- * collapsed; the dock is `fixed`, so it has to account for that itself rather
- * than being laid out around it.
+ * left position clears the sidebar rail; the dock is `fixed`, so it has to
+ * account for that itself rather than being laid out around it.
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -26,7 +25,6 @@ import { Activity, ArrowLeftToLine, ArrowRightToLine, ChevronDown } from 'lucide
 import { ActiveAutomationIndicator } from './ActiveAutomationIndicator';
 import { ActiveChatsIndicator } from './ActiveChatsIndicator';
 import { DockContext, type DockKey } from '../contexts/activityDock';
-import { useViewToggles } from '../contexts/viewToggles';
 
 type DockSide = 'left' | 'right';
 
@@ -37,8 +35,8 @@ const OPEN_KEY = 'openpaw_dock_open';
  * Sidebar width (w-16 collapsed, w-56 open) plus a 1rem gutter. Written as
  * literal classes so Tailwind's scanner sees them.
  */
-const LEFT_WITH_SIDEBAR = 'md:left-[15rem]';
-const LEFT_WITH_COLLAPSED_SIDEBAR = 'md:left-[5rem]';
+// Clears the 76px sidebar rail.
+const LEFT_OF_RAIL = 'md:left-[88px]';
 
 function loadSide(): DockSide {
   return localStorage.getItem(SIDE_KEY) === 'left' ? 'left' : 'right';
@@ -57,7 +55,6 @@ function loadOpen(): boolean {
 }
 
 export function ActivityDock() {
-  const { sidebar } = useViewToggles();
   const [counts, setCounts] = useState<Record<DockKey, number>>({
     automation: 0,
     chats: 0,
@@ -76,13 +73,10 @@ export function ActivityDock() {
   // Nothing running means nothing to expand, whatever the toggle last said.
   const expanded = open && total > 0;
 
-  // The sidebar animates its width over 200ms, so the left offset follows it
-  // rather than jumping ahead. Swapping corners still jumps: the property being
-  // animated changes from `right` to `left`, and neither animates from `auto`.
   const position =
     side === 'right'
       ? 'right-3 md:right-4 items-end'
-      : `left-3 items-start ${sidebar ? LEFT_WITH_SIDEBAR : LEFT_WITH_COLLAPSED_SIDEBAR}`;
+      : `left-3 items-start ${LEFT_OF_RAIL}`;
 
   return (
     <DockContext.Provider value={report}>

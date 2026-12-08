@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -51,49 +52,71 @@ func (h *ChatHandler) loadRolesCache() []struct{ slug, name string } {
 	return roles
 }
 
-var mentionRegex = regexp.MustCompile(`@([a-z0-9]+(?:-[a-z0-9]+)*)`)
-
 func (h *ChatHandler) extractMention(content string) string {
-	matches := mentionRegex.FindStringSubmatch(content)
-	if len(matches) < 2 {
-		return ""
-	}
-	slug := matches[1]
-
-	// Verify the slug matches a known enabled agent
-	roles := h.loadRolesCache()
-	for _, r := range roles {
-		if r.slug == slug {
-			return slug
-		}
+	if slugs := h.extractMentions(content); len(slugs) > 0 {
+		return slugs[0]
 	}
 	return ""
 }
 
-// extractMentions returns all valid @mentioned agent slugs in order of appearance.
+// extractMentions returns the enabled agents @mentioned in content, in order
+// of appearance. An agent can be named by slug (@chief) or by display name in
+// any case (@Chief, @Chief of Staff), which is what the composer's @ menu
+// inserts. The longest name wins where two start at the same spot.
 func (h *ChatHandler) extractMentions(content string) []string {
-	allMatches := mentionRegex.FindAllStringSubmatch(content, -1)
-	if len(allMatches) == 0 {
+	if !strings.Contains(content, "@") {
 		return nil
 	}
-	roles := h.loadRolesCache()
-	roleSet := make(map[string]bool)
-	for _, r := range roles {
-		roleSet[r.slug] = true
+	lower := strings.ToLower(content)
+	type hit struct {
+		at, length int
+		slug       string
 	}
-	seen := make(map[string]bool)
+	var hits []hit
+	for _, r := range h.loadRolesCache() {
+		for _, name := range []string{r.slug, strings.ToLower(r.name)} {
+			needle := "@" + name
+			if name == "" {
+				continue
+			}
+			for from := 0; ; {
+				i := strings.Index(lower[from:], needle)
+				if i < 0 {
+					break
+				}
+				at := from + i
+				end := at + len(needle)
+				if end == len(lower) || !isMentionChar(rune(lower[end])) {
+					hits = append(hits, hit{at, len(needle), r.slug})
+				}
+				from = end
+			}
+		}
+	}
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].at != hits[j].at {
+			return hits[i].at < hits[j].at
+		}
+		return hits[i].length > hits[j].length
+	})
+	seen := map[string]bool{}
 	var slugs []string
-	for _, match := range allMatches {
-		if len(match) < 2 {
+	claimedUntil := -1
+	for _, m := range hits {
+		if m.at < claimedUntil {
 			continue
 		}
-		slug := match[1]
-		if roleSet[slug] && !seen[slug] {
-			seen[slug] = true
-			slugs = append(slugs, slug)
+		claimedUntil = m.at + m.length
+		if !seen[m.slug] {
+			seen[m.slug] = true
+			slugs = append(slugs, m.slug)
 		}
 	}
 	return slugs
+}
+
+func isMentionChar(r rune) bool {
+	return r == '-' || r == '_' || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
 }
 
 func (h *ChatHandler) setThreadTitle(threadID, title string) {
@@ -163,13 +186,18 @@ func (h *ChatHandler) handleAgentRouting(threadID, content, userID, agentRoleSlu
 	// Routing is deterministic — no LLM call before the agent starts:
 	// @mentions, then an explicit pick, then whoever last answered in this
 	// thread, then the chief of staff (who can delegate_task to a specialist).
+	// In the team room "last answered" only counts within roomResponderWindow.
 	slugs := h.extractMentions(content)
 	reason := "routing_mention"
 	if len(slugs) == 0 {
 		reason = "routing_thread"
 		slug := agentRoleSlug
 		if slug == "" || slug == "gateway" {
-			slug = h.resolveAgentSlug(h.getLastResponder(threadID))
+			if h.threadIsRoom(threadID) {
+				slug = h.resolveAgentSlug(h.recentRoomResponder(threadID, time.Now()))
+			} else {
+				slug = h.resolveAgentSlug(h.getLastResponder(threadID))
+			}
 		}
 		if slug == "" {
 			slug = h.getDefaultAgentSlug()
@@ -360,6 +388,12 @@ func (h *ChatHandler) handleRoleChatWithDepth(ctx context.Context, threadID, con
 	if memberContext != "" {
 		systemPrompt += "\n\n" + memberContext
 	}
+	isRoom := h.threadIsRoom(threadID)
+	if isRoom {
+		if mem := h.roomMemorySection(threadID, content); mem != "" {
+			systemPrompt += "\n\n" + mem
+		}
+	}
 
 	// Fetch thread history for multi-turn context (excludes current message)
 	history := h.fetchThreadHistory(threadID)
@@ -404,6 +438,9 @@ func (h *ChatHandler) handleRoleChatWithDepth(ctx context.Context, threadID, con
 		outTok = int(usage.OutputTokens)
 	}
 	responseMessageID := h.saveAssistantMessage(threadID, agentRoleSlug, response, costUSD, inTok, outTok, widgetJSON, "", toolCallsJSON)
+	if isRoom {
+		go h.foldRoomDigest(threadID)
+	}
 
 	h.agentManager.ClearStreamState(threadID)
 

@@ -10,6 +10,8 @@ export interface User {
 export interface ChatThread {
   id: string;
   title: string;
+  /** The workspace's one forever team chat. */
+  is_room?: boolean;
   /** Present only for a Slack-style focused thread opened from a message. */
   parent_thread_id?: string;
   root_message_id?: string;
@@ -21,12 +23,6 @@ export interface ChatThread {
   created_at: string;
   updated_at: string;
   message_count: number;
-}
-
-export interface ThreadPin {
-  pinned: boolean;
-  pin_summary: string;
-  pinned_at?: string;
 }
 
 export interface Reaction {
@@ -56,25 +52,7 @@ export interface ChatMessage {
   created_at: string;
 }
 
-export interface ThreadMember {
-  thread_id: string;
-  agent_role_slug: string;
-  name: string;
-  description: string;
-  avatar_path: string;
-  joined_at: string;
-}
 
-export interface ThreadStats {
-  total_cost_usd: number;
-  total_input_tokens: number;
-  total_output_tokens: number;
-  message_count: number;
-  context_used_tokens: number;
-  context_limit_tokens: number;
-  auto_compact_enabled: boolean;
-  auto_compact_threshold: number;
-}
 
 export interface AgentRole {
   id: string;

@@ -1,10 +1,4 @@
-import { test, expect, type Locator } from '@playwright/test';
-
-// Nav groups are collapsed unless they hold the active page.
-async function openGroup(sidebar: Locator, group: string) {
-  const btn = sidebar.getByRole('button', { name: group, exact: true });
-  if ((await btn.getAttribute('aria-expanded')) !== 'true') await btn.click();
-}
+import { test, expect } from '@playwright/test';
 
 test.describe('Navigation', () => {
   test('sidebar shows all nav items', async ({ page }) => {
@@ -12,8 +6,7 @@ test.describe('Navigation', () => {
     await page.waitForLoadState('networkidle');
 
     const sidebar = page.locator('aside');
-    for (const group of ['Team', 'More']) await openGroup(sidebar, group);
-    for (const item of ['Chats', 'Inbox', 'Agents', 'Files', 'Tasks', 'Scheduler', 'Logs', 'Settings']) {
+    for (const item of ['Team', 'Inbox', 'Agents', 'Files', 'Tasks', 'Scheduler', 'Logs', 'Settings']) {
       await expect(sidebar.getByText(item, { exact: true })).toBeVisible();
     }
   });
@@ -57,18 +50,16 @@ test.describe('Navigation', () => {
     await sidebar.getByText('Inbox', { exact: true }).click();
     await expect(page).toHaveURL(/\/inbox/);
 
-    await openGroup(sidebar, 'Team');
     await sidebar.getByText('Agents', { exact: true }).click();
     await expect(page).toHaveURL(/\/agents/);
 
     await sidebar.getByText('Files', { exact: true }).click();
     await expect(page).toHaveURL(/\/files/);
 
-    await openGroup(sidebar, 'More');
     await sidebar.getByText('Settings', { exact: true }).click();
     await expect(page).toHaveURL(/\/settings/);
 
-    await sidebar.getByText('Chats', { exact: true }).click();
+    await sidebar.getByText('Team', { exact: true }).click();
     await expect(page).toHaveURL(/\/chat/);
   });
 

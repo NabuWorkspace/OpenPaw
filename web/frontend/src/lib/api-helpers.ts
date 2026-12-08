@@ -2,7 +2,6 @@ import { api, getCSRFToken, ApiError } from './api';
 import type {
   ChatAttachment,
   PastedImage,
-  ThreadMember,
   AppNotification,
   TodoList,
   TodoItem,
@@ -13,7 +12,6 @@ import type {
   WorkspaceFilesResponse,
   WorkspaceDirectory,
   WorkspaceSearchResult,
-  ThreadPin,
 } from './types';
 
 const BASE_URL = '/api/v1';
@@ -75,12 +73,6 @@ export const agentFiles = {
   get: (slug: string, filename: string) => api.get<{ filename: string; content: string }>(`/agent-roles/${slug}/files/${filename}`),
   update: (slug: string, filename: string, content: string) => api.put<{ filename: string; status: string }>(`/agent-roles/${slug}/files/${filename}`, { content }),
   init: (slug: string) => api.post<{ status: string }>(`/agent-roles/${slug}/files/init`),
-};
-
-// Thread members helpers
-export const threadMembers = {
-  list: (threadId: string) => api.get<ThreadMember[]>(`/chat/threads/${threadId}/members`),
-  remove: (threadId: string, slug: string) => api.delete(`/chat/threads/${threadId}/members/${slug}`),
 };
 
 // Notification API helpers
@@ -190,10 +182,4 @@ export const workspaces = {
   },
 };
 
-// Pinned (archived) chat helpers
-export const threadPins = {
-  get: (threadId: string) => api.get<ThreadPin>(`/chat/threads/${threadId}/pin`),
-  pin: (threadId: string) => api.post<{ status: string; pin_summary: string }>(`/chat/threads/${threadId}/pin`),
-  unpin: (threadId: string) => api.post<{ status: string }>(`/chat/threads/${threadId}/unpin`),
-};
 

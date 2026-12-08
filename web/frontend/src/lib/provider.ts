@@ -22,9 +22,6 @@ export function engineLabel(name: string): string {
   return LABELS[name] ?? name;
 }
 
-// Context window for CLI engines.
-export const CLI_CONTEXT_LIMIT = 1_000_000;
-
 export interface EngineStatus {
   available?: boolean;
   configured?: boolean;
@@ -41,15 +38,6 @@ export function engineReady(s: EngineStatus | undefined): boolean {
 
 export function fetchEngineInfo(): Promise<EngineInfo> {
   return api.get<EngineInfo>('/settings/llm-provider');
-}
-
-/** Label of the app's default engine, or "" until loaded. */
-export function useActiveEngineLabel(): string {
-  const [label, setLabel] = useState('');
-  useEffect(() => {
-    fetchEngineInfo().then(d => setLabel(engineLabel(d.active))).catch(() => {});
-  }, []);
-  return label;
 }
 
 export interface EngineModel {
