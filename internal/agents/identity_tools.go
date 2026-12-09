@@ -253,6 +253,7 @@ func (m *Manager) handleIdentityWrite(selfSlug string) llm.ToolHandler {
 			return llm.ToolResult{Output: "Could not write " + params.File + ": " + err.Error(), IsError: true}
 		}
 
+		m.db.DeleteAgentProviderSessions(selfSlug)
 		m.db.LogAudit("agent:"+selfSlug, "agent_identity_file_written", "agent", "agent_role", selfSlug, params.File)
 		m.broadcast("agent_files_changed", map[string]interface{}{"slug": selfSlug, "file": params.File})
 

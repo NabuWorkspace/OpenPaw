@@ -466,6 +466,7 @@ func (h *AgentRolesHandler) UpdateFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "failed to write file: "+err.Error())
 		return
 	}
+	h.db.DeleteAgentProviderSessions(slug)
 
 	writeJSON(w, http.StatusOK, map[string]string{"filename": filename, "status": "saved"})
 }

@@ -61,9 +61,9 @@ var defaultTemplates = map[string]string{
 	FileBoot: `# Startup
 
 When starting a new session:
-1. Read your memory files to recall context
-2. Greet the user appropriately
-3. Check if there are pending tasks from previous sessions
+1. Check only what the user's message needs (Brain for history/strategy, team tools for live state).
+2. Skip boilerplate greetings or status dumps unless asked.
+3. Lead with the important thing and stop.
 `,
 }
 

@@ -155,3 +155,22 @@ func TestIdentityWriteEnforcesSizeCap(t *testing.T) {
 		t.Error("the oversized content was written despite the refusal")
 	}
 }
+
+func TestIdentityWriteClearsCachedProviderSessions(t *testing.T) {
+	m, _, _ := newIdentityTestManager(t)
+	m.db.PutProviderSession("t1", "scout", "claude-code", "sess-scout")
+	m.db.PutProviderSession("t1", "chief", "claude-code", "sess-chief")
+
+	if out, isErr := invokeIdentity(t, m, "my_identity_write", map[string]interface{}{
+		"file": FileRunbook, "content": "# Updated\n",
+	}); isErr {
+		t.Fatalf("write failed: %s", out)
+	}
+
+	if got := m.db.GetProviderSession("t1", "scout", "claude-code"); got != "" {
+		t.Errorf("scout session should be cleared after identity write, got %q", got)
+	}
+	if got := m.db.GetProviderSession("t1", "chief", "claude-code"); got != "sess-chief" {
+		t.Errorf("other agent's session should stay intact, got %q", got)
+	}
+}

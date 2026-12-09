@@ -299,7 +299,11 @@ func (p *ClaudeProvider) runOnce(ctx context.Context, cfg llm.AgentConfig, userM
 	// native shell + file-navigation tools so the agent can run commands (incl.
 	// tmux) and browse the workspace files in its cwd (the active workspace dir).
 	var mcpSession *mcp.Session
-	allowed := scopedClaudeTools(mergeUnique(cfg.Tools, claudeNativeCodingTools), claudeAccessRoots(cfg))
+	nativeTools := claudeNativeCodingTools
+	if cfg.DisableShell {
+		nativeTools = nil
+	}
+	allowed := scopedClaudeTools(mergeUnique(cfg.Tools, nativeTools), claudeAccessRoots(cfg))
 	mcpServers := map[string]interface{}{}
 	if len(cfg.ExtraHandlers) > 0 && p.registry != nil && p.mcpBaseURL != "" {
 		mcpSession = p.registry.Create(&mcp.Session{

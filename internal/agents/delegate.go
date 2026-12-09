@@ -81,18 +81,23 @@ func (m *Manager) getAvailableAgentsForDelegation(parentSlug, workspaceID string
 // buildDelegationPromptSection teaches an agent to pull teammates into the
 // current chat. Teammates answer in the thread as themselves, so the user
 // watches the team work instead of reading a summary of hidden sub-tasks.
-func buildDelegationPromptSection(agents []delegateAgentInfo) string {
+func buildDelegationPromptSection(agents []delegateAgentInfo, isChief bool) string {
 	var sb strings.Builder
 	sb.WriteString("## YOUR TEAM (bring them into this chat)\n\n")
 	sb.WriteString("Use `delegate_task` to bring teammates into this conversation. Each one sees the recent chat, ")
 	sb.WriteString("answers in their own voice as a message the user can read, and works in parallel with the others.\n\n")
-	sb.WriteString("- Keep the chat moving. For anything that takes more than a minute (writing, drafting, research, plans), hand it off FIRST, before searching or reading anything yourself, then reply in one or two lines: who is on it and what they'll bring back.\n")
+	if isChief {
+		sb.WriteString("- Stay at Chief-of-Staff altitude: look at the whole board, make the prioritization call, and delegate single-task deep dives immediately instead of doing specialist work yourself.\n")
+	}
+	sb.WriteString("- Keep the chat moving. For anything that takes more than a minute (writing, drafting, research, verification checks, plans), hand it off FIRST, before searching or reading anything yourself, then reply in one or two lines: who is on it and what they'll bring back.\n")
 	sb.WriteString("- By default teammates work in the background and post when done; the user watches them work live. Use `wait: true` only for a quick opinion you need before you can answer.\n")
 	sb.WriteString("- Bring someone in when their job fits better than yours, or when two views beat one (research + critique).\n")
-	sb.WriteString("- Give each a crisp ask: what you need back and in what shape. Max 5 per call.\n")
+	sb.WriteString("- Give each a crisp ask: lane (`[CASH]` or `[PLAY]` when relevant), what you need back, and in what shape. Max 5 per call.\n")
 	sb.WriteString("- Their replies land in the chat under their own names. Never repeat them; with `wait: true`, add only the synthesis, the decision, or the next step.\n")
-	sb.WriteString("- Skip the team for quick answers you can give yourself.\n\n")
-	sb.WriteString("Teammates:\n")
+	if !isChief {
+		sb.WriteString("- Skip the team for quick answers you can give yourself.\n")
+	}
+	sb.WriteString("\nTeammates:\n")
 	for _, a := range agents {
 		sb.WriteString(fmt.Sprintf("- **%s** (slug: `%s`) — %s\n", a.Name, a.Slug, a.Description))
 	}

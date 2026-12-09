@@ -46,6 +46,10 @@ func MakeTodoToolHandlers(db *database.DB, agentSlug string, broadcast func(stri
 
 // buildTodoPromptSection builds a prompt section showing todo list summary.
 func buildTodoPromptSection(db *database.DB) string {
+	return buildTodoPromptSectionForRole(db, false)
+}
+
+func buildTodoPromptSectionForRole(db *database.DB, isChief bool) string {
 	rows, err := db.Query(`
 		SELECT tl.name,
 			(SELECT COUNT(*) FROM todo_items WHERE list_id = tl.id) as total,
@@ -73,8 +77,22 @@ func buildTodoPromptSection(db *database.DB) string {
 	if len(lines) == 0 {
 		return ""
 	}
+	guidance := todoWorkflowGuidance()
+	if isChief {
+		guidance = chiefTodoGuidance()
+	}
 	return "## TODO LISTS\nThe user has todo lists. Use todo_* tools to view and manage them.\n" +
-		strings.Join(lines, "\n") + "\n\n" + todoWorkflowGuidance()
+		strings.Join(lines, "\n") + "\n\n" + guidance
+}
+
+func chiefTodoGuidance() string {
+	return `### Managing the board (Chief of Staff)
+
+You keep the board clean and prioritized — you do not claim individual IC tasks to execute yourself.
+
+- Tag concrete items with ` + "`[CASH]`" + ` or ` + "`[PLAY]`" + ` in the title when clear, and keep ` + "`[CASH]`" + ` blockers at the top.
+- Prune noise: tick off completed or obsolete items with ` + "`todo_check_item`" + ` and release stale in-progress claims with ` + "`todo_uncheck_item`" + `.
+- When a todo needs execution, route it to the right teammate (` + "`delegate_task`" + `) or Build (` + "`build_dispatch`" + `) rather than doing the work yourself.`
 }
 
 // todoWorkflowGuidance is the three-state convention, spelled out because the

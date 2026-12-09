@@ -153,16 +153,23 @@ func (m *Manager) threadWorkspaceID(threadID string) string {
 }
 
 // buildWorkspacePromptSection names the Team folder (the engine's cwd) and
-// any attached directories.
-func (m *Manager) buildWorkspacePromptSection(providerName, workspaceID string) string {
+// any attached directories. When shell/coding tools are withheld for the Chief
+// of Staff, keep the framing at coordinating altitude instead of inviting
+// repo cloning or shell commands.
+func (m *Manager) buildWorkspacePromptSection(providerName, workspaceID string, noShell bool) string {
 	dir := filepath.Join(m.DataDir, "workspaces", workspaceID, "files")
 	section := fmt.Sprintf("## Team folder\nYour working directory is the shared Team folder `%s`, so clone repos, create files, and run commands here. Files you create appear on the Files page.", dir)
+	if noShell {
+		section = fmt.Sprintf("## Team folder\nThe shared Team folder is `%s` (visible on the Files page). You coordinate rather than run shell commands or edit repos directly — hand coding, scripts, and repo checks to Build (`build_dispatch`) or a teammate (`delegate_task`).", dir)
+	}
 	if extraDirs := m.workspaceExtraDirs(workspaceID); len(extraDirs) > 0 {
 		section += "\n\nAdditional directories the user attached:\n"
 		for _, d := range extraDirs {
 			section += fmt.Sprintf("- %s\n", d)
 		}
-		section += "You may read and edit files in these directories as needed."
+		if !noShell {
+			section += "You may read and edit files in these directories as needed."
+		}
 	}
 	section += "\n\nKeep all filesystem discovery and commands inside the Team folder and its attached directories. Do not inspect the user's home directory, ~/Library, Music, Photos, or other applications' data unless the user explicitly attaches that directory."
 	return section
@@ -240,17 +247,22 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 
 	collector := llm.NewWidgetCollector()
 
+	isChief := isChiefRole(m.db, agentRoleSlug)
+	buildUp := m.Build != nil && m.Build.Up(ctx)
+	disableShell := isChief && buildUp
+
 	// Append current date/time to system prompt
 	systemPrompt += fmt.Sprintf("\n\nCurrent time: %s", time.Now().Format("Monday, January 2, 2006 at 3:04 PM MST"))
 
 	// Tell the agent which workspace it's in (resolved per run, from the thread).
-	systemPrompt += "\n\n---\n\n" + m.buildWorkspacePromptSection(provider.Name(), wsID)
+	systemPrompt += "\n\n---\n\n" + m.buildWorkspacePromptSection(provider.Name(), wsID, disableShell)
 
 	cfg := llm.AgentConfig{
-		Model:    resolvedModel,
-		System:   systemPrompt,
-		History:  historyMsgs,
-		Attended: threadID != "" && !isUnattended(ctx),
+		Model:        resolvedModel,
+		System:       systemPrompt,
+		History:      historyMsgs,
+		DisableShell: disableShell,
+		Attended:     threadID != "" && !isUnattended(ctx),
 		OnEvent: func(ev StreamEvent) {
 			if ev.Type == EventToolStart {
 				collector.TrackToolStart(ev.ToolName, ev.ToolID, ev.ToolInput)
@@ -343,7 +355,7 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 	}
 
 	// Inject todo list tools
-	todoSection := buildTodoPromptSection(m.db)
+	todoSection := buildTodoPromptSectionForRole(m.db, isChief)
 	if todoSection != "" {
 		cfg.System += "\n\n---\n\n" + todoSection
 	}
@@ -353,6 +365,17 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 	}
 	for name, handler := range MakeTodoToolHandlers(m.db, agentRoleSlug, m.broadcast) {
 		cfg.ExtraHandlers[name] = handler
+	}
+
+	// Whole-picture operational snapshot for the Chief of Staff: delegations,
+	// Build sessions, open todos, unread inbox reports, and active schedules in
+	// a single call.
+	if isChief {
+		cfg.System += "\n\n---\n\n" + buildTeamBoardPromptSection()
+		cfg.ExtraTools = append(cfg.ExtraTools, BuildTeamBoardToolDefs()...)
+		for name, handler := range m.MakeTeamBoardToolHandlers(wsID) {
+			cfg.ExtraHandlers[name] = handler
+		}
 	}
 
 	// Inbox reports are workspace knowledge too: agents can mine recent reports,
@@ -365,7 +388,7 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 	}
 
 	if m.Build != nil {
-		cfg.System += "\n\n---\n\n" + buildBuildPromptSection(m.Build.Up(ctx))
+		cfg.System += "\n\n---\n\n" + buildBuildPromptSection(buildUp)
 		cfg.ExtraTools = append(cfg.ExtraTools, BuildBuildToolDefs()...)
 		for name, handler := range MakeBuildToolHandlers(m.db, m.Build, agentRoleSlug, threadID) {
 			cfg.ExtraHandlers[name] = handler
@@ -387,7 +410,7 @@ func (m *Manager) RoleChat(ctx context.Context, systemPrompt, model string, hist
 			cfg.ExtraHandlers = map[string]llm.ToolHandler{}
 		}
 		cfg.ExtraHandlers["delegate_task"] = m.makeDelegateTaskHandler(threadID, agentRoleSlug)
-		cfg.System += "\n\n" + buildDelegationPromptSection(availableAgents)
+		cfg.System += "\n\n" + buildDelegationPromptSection(availableAgents, isChief)
 	}
 
 	// Enable native session resume for CLI providers (per thread + agent)

@@ -189,3 +189,40 @@ func TestBuildReplayPrompt(t *testing.T) {
 		t.Errorf("empty history should pass message through, got %q", got)
 	}
 }
+
+func TestClaudeDisableShellOmitsBashFromAllowedTools(t *testing.T) {
+	dir := t.TempDir()
+	argsFile := filepath.Join(dir, "args.txt")
+	bin := filepath.Join(dir, "capture-claude")
+	script := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 1.0.0-test; exit 0; fi\nprintf '%s\\n' \"$@\" > " + argsFile + "\ncat <<'EOF'\n" + claudeFixture + "\nEOF\n"
+	if err := os.WriteFile(bin, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	p := NewClaudeProvider(nil, nil)
+	p.binName = bin
+
+	_, err := p.RunAgentLoop(context.Background(), llm.AgentConfig{
+		Model:        "sonnet",
+		Tools:        []string{"Read"},
+		WorkDir:      dir,
+		DisableShell: true,
+	}, "check status")
+	if err != nil {
+		t.Fatalf("RunAgentLoop: %v", err)
+	}
+	raw, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatalf("read captured args: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	for i, arg := range lines {
+		if arg == "--allowedTools" && i+1 < len(lines) {
+			for _, tool := range strings.Split(lines[i+1], ",") {
+				if tool == "Bash" {
+					t.Errorf("expected Bash omitted from --allowedTools when DisableShell is true, got %q", lines[i+1])
+				}
+			}
+		}
+	}
+}

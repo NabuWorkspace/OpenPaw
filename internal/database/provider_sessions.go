@@ -34,3 +34,10 @@ func (db *DB) DeleteProviderSession(threadID, agentSlug, provider string) {
 func (db *DB) DeleteThreadProviderSessions(threadID string) {
 	db.Exec("DELETE FROM thread_provider_sessions WHERE thread_id = ?", threadID)
 }
+
+// DeleteAgentProviderSessions removes all provider sessions for an agent
+// (called when its SOUL/RUNBOOK/BOOT files change so the next turn starts with
+// the new prompt instead of resuming an older session's habits).
+func (db *DB) DeleteAgentProviderSessions(agentSlug string) {
+	db.Exec("DELETE FROM thread_provider_sessions WHERE agent_slug = ?", agentSlug)
+}

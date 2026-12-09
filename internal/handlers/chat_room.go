@@ -167,8 +167,8 @@ const roomDigestPrompt = `You keep the running digest of a team chat room betwee
 
 Rules:
 - Markdown bullets under short headings. At most ~700 words.
-- Keep: decisions and why, who owns what, open questions, commitments, and facts about the user's projects, preferences and people.
-- Drop small talk and anything superseded; when something changed, keep the latest state.
+- Keep: decisions and why, active [CASH] vs [PLAY] priorities, who owns what (including active or recent delegations), open blockers, commitments, and facts about the user's projects, preferences and people.
+- Drop small talk, tentative unaccepted offers, and anything superseded; when something changed, keep the latest state.
 - No preamble. Start directly with the digest.
 
 ## Existing digest

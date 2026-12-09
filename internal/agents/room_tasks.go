@@ -26,9 +26,9 @@ const roomTasksPrompt = `You keep a team's task list in sync with its chat room.
 Reply with JSON only, no prose:
 {"add":[{"title":"...","notes":"..."}],"done":["<open task id>"]}
 
-- add: concrete action items from the new messages that are still to do: things the user asked for, things someone committed to, or open items someone listed ("two things still open: X and Y"). Title: short imperative, under 80 characters. Notes: one line saying who owns it and any key detail.
-- Skip anything already in the open tasks, even if worded differently. Skip chit-chat, questions answered on the spot, and work finished in the same messages.
-- done: ids of open tasks that the new messages clearly say are finished.
+- add: concrete action items from the new messages that are still to do: things the user asked for, things someone committed to, or open blockers someone named ("two things still open: X and Y"). Title: short imperative, under 80 characters; prefix with "[CASH] " or "[PLAY] " when the lane is clear. Notes: one line saying who owns it and any key detail.
+- Skip anything already in the open tasks, even if worded differently. Skip chit-chat, questions answered on the spot, work finished in the same messages, and tentative offers the user has NOT accepted ("want me to draft X?", "should I start Y?").
+- done: ids of open tasks that the new messages clearly say are finished or no longer needed.
 - Nothing to change: {"add":[],"done":[]}`
 
 type oneShotFunc func(ctx context.Context, prompt string) (string, *llm.UsageInfo, error)

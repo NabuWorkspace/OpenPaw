@@ -26,6 +26,10 @@ type AgentConfig struct {
 	SandboxPaths []string
 	// ReadOnly runs the CLI with a read-only sandbox (one-shot helper calls).
 	ReadOnly bool
+	// DisableShell withholds native shell tools (e.g. Bash) so a coordinating
+	// role such as the Chief of Staff delegates tactical execution to Build or
+	// teammates instead of running commands itself.
+	DisableShell bool
 	// MCPServers names the user's own MCP servers (from ~/.claude.json) this
 	// agent is connected to, e.g. "wynter-brain". agy loads its own set.
 	MCPServers []string
